@@ -23,6 +23,7 @@ import android.content.pm.PackageManager
 import android.provider.ContactsContract
 import android.util.Log
 import app.olauncher.service.TerminalNotificationListenerService
+import app.olauncher.service.TerminalMusicManager
 import app.olauncher.BuildConfig
 import app.olauncher.data.AppModel
 import app.olauncher.data.Prefs
@@ -66,6 +67,8 @@ class TerminalCommandHandler(
         fun onPathChanged(displayPath: String)
         fun onRunningStateChanged(isRunning: Boolean)
         fun onRequestPermissions(permissions: Array<String>)
+        fun onOpenMusicPlayer()
+        fun onSelectMusicFolder()
     }
 
     private var currentWorkingDir: File = getDefaultDirectory()
@@ -374,6 +377,46 @@ class TerminalCommandHandler(
         currentProcess = null
     }
 
+    private fun parseCommandTokens(input: String): List<String> {
+        val tokens = mutableListOf<String>()
+        val current = StringBuilder()
+        var inDoubleQuotes = false
+        var inSingleQuotes = false
+        var escaped = false
+
+        for (ch in input) {
+            if (escaped) {
+                current.append(ch)
+                escaped = false
+                continue
+            }
+            if (ch == '\\') {
+                escaped = true
+                continue
+            }
+            if (ch == '"' && !inSingleQuotes) {
+                inDoubleQuotes = !inDoubleQuotes
+                continue
+            }
+            if (ch == '\'' && !inDoubleQuotes) {
+                inSingleQuotes = !inSingleQuotes
+                continue
+            }
+            if (ch.isWhitespace() && !inDoubleQuotes && !inSingleQuotes) {
+                if (current.isNotEmpty()) {
+                    tokens.add(current.toString())
+                    current.clear()
+                }
+            } else {
+                current.append(ch)
+            }
+        }
+        if (current.isNotEmpty()) {
+            tokens.add(current.toString())
+        }
+        return tokens
+    }
+
     fun execute(rawInput: String) {
         val input = rawInput.trim()
         if (input.isEmpty()) return
@@ -391,7 +434,7 @@ class TerminalCommandHandler(
         val aliases = loadAliases()
         val resolvedInput = aliases[input.lowercase()] ?: input
 
-        val tokens = resolvedInput.split("\\s+".toRegex()).filter { it.isNotBlank() }
+        val tokens = parseCommandTokens(resolvedInput)
         if (tokens.isEmpty()) return
 
         val command = tokens[0].lowercase()
@@ -492,6 +535,9 @@ class TerminalCommandHandler(
             }
             "chrome" -> {
                 handleChrome(args)
+            }
+            "music", "player", "mp" -> {
+                handleMusicCommand(args)
             }
             else -> {
                 // If it starts with ! (e.g. !g query), treat as duckduckgo or web search
@@ -648,7 +694,7 @@ class TerminalCommandHandler(
     }
 
     private fun findMatchingContacts(target: String): List<ContactEntry> {
-        val trimmed = target.trim()
+        val trimmed = target.trim().trim('"', '\'')
         if (trimmed.isEmpty()) return emptyList()
 
         val contacts = getContacts()
@@ -656,6 +702,7 @@ class TerminalCommandHandler(
 
         val q = trimmed.lowercase()
         val qClean = q.replace("[^a-z0-9]".toRegex(), "")
+        val qWords = q.split("\\s+".toRegex()).filter { it.isNotBlank() }
 
         // 1. Exact match
         var matches = contacts.filter { it.name.equals(trimmed, ignoreCase = true) }
@@ -691,6 +738,14 @@ class TerminalCommandHandler(
             }
         }
 
+        // 7. Multi-word match (e.g. "John Doe" or "Doe John" matching contact "John Doe")
+        if (matches.isEmpty() && qWords.size > 1) {
+            matches = contacts.filter { c ->
+                val nameLower = c.name.lowercase()
+                qWords.all { word -> nameLower.contains(word) }
+            }
+        }
+
         return matches
     }
 
@@ -702,16 +757,19 @@ class TerminalCommandHandler(
             return contacts.take(maxCount)
         }
 
-        val targetLower = target.lowercase().trim()
+        val targetCleanQuotes = target.trim().trim('"', '\'')
+        val targetLower = targetCleanQuotes.lowercase().trim()
         val targetClean = targetLower.replace("[^a-z0-9]".toRegex(), "")
         val targetDigits = target.replace("[^0-9+]".toRegex(), "")
+        val targetWords = targetLower.split("\\s+".toRegex()).filter { it.isNotBlank() }
 
         return contacts.filter { c ->
             val nameLower = c.name.lowercase()
             val nameClean = nameLower.replace("[^a-z0-9]".toRegex(), "")
             nameLower.contains(targetLower) ||
             (targetClean.isNotEmpty() && nameClean.contains(targetClean)) ||
-            (targetDigits.isNotEmpty() && c.normalizedNumber.contains(targetDigits))
+            (targetDigits.isNotEmpty() && c.normalizedNumber.contains(targetDigits)) ||
+            (targetWords.size > 1 && targetWords.all { word -> nameLower.contains(word) })
         }.sortedWith(compareBy(
             { c ->
                 val nameLower = c.name.lowercase()
@@ -720,7 +778,9 @@ class TerminalCommandHandler(
                     nameLower == targetLower || (targetClean.isNotEmpty() && nameClean == targetClean) -> 0
                     nameLower.startsWith(targetLower) || (targetClean.isNotEmpty() && nameClean.startsWith(targetClean)) -> 1
                     nameLower.contains(targetLower) -> 2
-                    else -> 3
+                    targetWords.size > 1 && targetWords.all { nameLower.contains(it) } -> 3
+                    targetClean.isNotEmpty() && nameClean.contains(targetClean) -> 4
+                    else -> 5
                 }
             },
             { it.name.lowercase() }
@@ -728,7 +788,7 @@ class TerminalCommandHandler(
     }
 
     private fun handleCall(rawTarget: String) {
-        val trimmed = rawTarget.trim()
+        val trimmed = rawTarget.trim().trim('"', '\'')
         if (trimmed.isEmpty()) {
             try {
                 val intent = Intent(Intent.ACTION_DIAL).apply {
@@ -817,7 +877,7 @@ class TerminalCommandHandler(
 
     private fun handleCallBrilliant(rawTarget: String) {
         val brilliantPkg = "com.brilliant.connect.com.bd"
-        val trimmed = rawTarget.trim()
+        val trimmed = rawTarget.trim().trim('"', '\'')
 
         if (trimmed.isEmpty()) {
             try {
@@ -907,6 +967,78 @@ class TerminalCommandHandler(
         }
     }
 
+    private data class WhatsAppMsgInput(
+        val targetRaw: String,
+        val messageRaw: String,
+        val isQuoted: Boolean,
+        val isQuoteOpen: Boolean
+    )
+
+    private fun parseWhatsAppMsgInput(sub: String): WhatsAppMsgInput {
+        val trimmed = sub.trimStart()
+        if (trimmed.isEmpty()) {
+            return WhatsAppMsgInput("", "", isQuoted = false, isQuoteOpen = false)
+        }
+
+        val firstChar = trimmed[0]
+        if (firstChar == '"' || firstChar == '\'') {
+            val quoteChar = firstChar
+            val closeIdx = trimmed.indexOf(quoteChar, 1)
+            return if (closeIdx != -1) {
+                val target = trimmed.substring(1, closeIdx).trim()
+                val msg = trimmed.substring(closeIdx + 1).trim()
+                WhatsAppMsgInput(target, msg, isQuoted = true, isQuoteOpen = false)
+            } else {
+                val target = trimmed.substring(1).trim()
+                WhatsAppMsgInput(target, "", isQuoted = true, isQuoteOpen = true)
+            }
+        }
+
+        // Check if starting token is a phone number (e.g. +88017... or 017...)
+        val tokens = trimmed.split("\\s+".toRegex()).filter { it.isNotBlank() }
+        if (tokens.isNotEmpty()) {
+            val firstToken = tokens[0]
+            val digitsOnly = firstToken.replace("[^0-9+]".toRegex(), "")
+            if (firstToken.matches("^[+*#0-9\\s\\-()]+$".toRegex()) && digitsOnly.length >= 7) {
+                val msg = tokens.drop(1).joinToString(" ").trim()
+                return WhatsAppMsgInput(digitsOnly, msg, isQuoted = false, isQuoteOpen = false)
+            }
+        }
+
+        // Unquoted contact matching: check from longest word prefix down to 1
+        val contacts = getContacts()
+        if (contacts.isNotEmpty() && tokens.isNotEmpty()) {
+            for (i in tokens.size downTo 1) {
+                val candidate = tokens.take(i).joinToString(" ")
+                val hasMatch = contacts.any { it.name.equals(candidate, ignoreCase = true) }
+                if (hasMatch) {
+                    val msg = tokens.drop(i).joinToString(" ").trim()
+                    return WhatsAppMsgInput(candidate, msg, isQuoted = false, isQuoteOpen = false)
+                }
+            }
+        }
+
+        // Fallback: entire string as target search query
+        return WhatsAppMsgInput(trimmed.trim(), "", isQuoted = false, isQuoteOpen = false)
+    }
+
+    private fun parseWhatsAppTargetAndMessage(subArgs: List<String>): Pair<String, String> {
+        if (subArgs.isEmpty()) return Pair("", "")
+        if (subArgs.size == 1) return Pair(subArgs[0].trim().trim('"', '\''), "")
+
+        // If the first argument was already a single quoted/clean token that matches a contact:
+        val firstCandidate = subArgs[0].trim().trim('"', '\'')
+        val firstMatches = findMatchingContacts(firstCandidate)
+        if (firstMatches.any { it.name.equals(firstCandidate, ignoreCase = true) }) {
+            return Pair(firstCandidate, subArgs.drop(1).joinToString(" ").trim())
+        }
+
+        // Reconstruct string to allow multi-token prefix detection
+        val sub = subArgs.joinToString(" ")
+        val parsed = parseWhatsAppMsgInput(sub)
+        return Pair(parsed.targetRaw.trim('"', '\''), parsed.messageRaw)
+    }
+
     private fun handleWhatsApp(args: List<String>) {
         if (args.isEmpty()) {
             val matched = findApp("whatsapp")
@@ -935,23 +1067,14 @@ class TerminalCommandHandler(
 
         val (targetQuery, messageText) = when {
             isCall -> {
-                val target = args.drop(1).joinToString(" ").trim()
+                val target = args.drop(1).joinToString(" ").trim().trim('"', '\'')
                 Pair(target, "")
             }
             isMsg -> {
-                if (args.size <= 1) {
-                    Pair("", "")
-                } else {
-                    val target = args[1]
-                    val msg = args.drop(2).joinToString(" ").trim()
-                    Pair(target, msg)
-                }
+                parseWhatsAppTargetAndMessage(args.drop(1))
             }
             else -> {
-                // e.g. "wa sam1" or "wa sam1 hello" or "wa 01712..."
-                val target = args[0]
-                val msg = args.drop(1).joinToString(" ").trim()
-                Pair(target, msg)
+                parseWhatsAppTargetAndMessage(args)
             }
         }
 
@@ -1140,6 +1263,221 @@ class TerminalCommandHandler(
         } catch (e: Exception) {
             context.openUrl(targetUrl)
             callbacks.onAddLog(TerminalLogItem("Opening browser: $targetUrl", TerminalItemType.SUCCESS))
+        }
+    }
+
+    private fun handleMusicCommand(args: List<String>) {
+        val musicMgr = TerminalMusicManager.getInstance(context)
+        if (args.isEmpty()) {
+            callbacks.onOpenMusicPlayer()
+            val track = musicMgr.getCurrentTrack()
+            if (track != null) {
+                val state = if (musicMgr.isPlaying) "▶ Playing" else "⏸ Paused"
+                callbacks.onAddLog(TerminalLogItem("♫ Terminal Music Player: ${track.title} ($state)", TerminalItemType.SUCCESS))
+            } else {
+                val count = musicMgr.getPlaylist().size
+                callbacks.onAddLog(TerminalLogItem("♫ Terminal Music Player: $count tracks found in ${musicMgr.currentFolder}", TerminalItemType.SUCCESS))
+            }
+            callbacks.onAddLog(TerminalLogItem("Tip: Press ESC or tap [ESC: Bg] to return to terminal (plays in background).", TerminalItemType.OUTPUT))
+            return
+        }
+
+        when (args[0].lowercase()) {
+            "play", "start" -> {
+                if (args.size > 1) {
+                    val target = args.drop(1).joinToString(" ").trim()
+                    val playlist = musicMgr.getPlaylist()
+                    val idx = target.toIntOrNull()
+                    if (idx != null && idx in 1..playlist.size) {
+                        musicMgr.playTrack(idx - 1)
+                        val t = musicMgr.getCurrentTrack()
+                        callbacks.onOpenMusicPlayer()
+                        callbacks.onAddLog(TerminalLogItem("▶ Playing [$idx/${playlist.size}]: ${t?.title}", TerminalItemType.SUCCESS))
+                    } else {
+                        val matchedIdx = playlist.indexOfFirst {
+                            it.title.contains(target, ignoreCase = true) || it.artist.contains(target, ignoreCase = true)
+                        }
+                        if (matchedIdx >= 0) {
+                            musicMgr.playTrack(matchedIdx)
+                            val t = musicMgr.getCurrentTrack()
+                            callbacks.onOpenMusicPlayer()
+                            callbacks.onAddLog(TerminalLogItem("▶ Playing [${matchedIdx + 1}/${playlist.size}]: ${t?.title}", TerminalItemType.SUCCESS))
+                        } else {
+                            callbacks.onAddLog(TerminalLogItem("Track '$target' not found in current playlist.", TerminalItemType.ERROR))
+                        }
+                    }
+                } else {
+                    if (!musicMgr.isPlaying) {
+                        musicMgr.togglePlayPause()
+                    }
+                    callbacks.onOpenMusicPlayer()
+                    val t = musicMgr.getCurrentTrack()
+                    if (t != null) {
+                        callbacks.onAddLog(TerminalLogItem("▶ Playing: ${t.title}", TerminalItemType.SUCCESS))
+                    } else {
+                        callbacks.onAddLog(TerminalLogItem("No track loaded. Use 'music list' or 'music folder'.", TerminalItemType.OUTPUT))
+                    }
+                }
+            }
+            "pause" -> {
+                if (musicMgr.isPlaying) {
+                    musicMgr.togglePlayPause()
+                    callbacks.onAddLog(TerminalLogItem("⏸ Playback paused.", TerminalItemType.OUTPUT))
+                } else {
+                    callbacks.onAddLog(TerminalLogItem("Music is already paused.", TerminalItemType.OUTPUT))
+                }
+            }
+            "toggle" -> {
+                musicMgr.togglePlayPause()
+                val state = if (musicMgr.isPlaying) "▶ Playing" else "⏸ Paused"
+                callbacks.onAddLog(TerminalLogItem(state, TerminalItemType.OUTPUT))
+            }
+            "next", "n" -> {
+                musicMgr.playNext()
+                val t = musicMgr.getCurrentTrack()
+                callbacks.onAddLog(TerminalLogItem("⏭ Next: ${t?.title ?: "None"}", TerminalItemType.SUCCESS))
+            }
+            "prev", "p", "previous" -> {
+                musicMgr.playPrev()
+                val t = musicMgr.getCurrentTrack()
+                callbacks.onAddLog(TerminalLogItem("⏮ Prev: ${t?.title ?: "None"}", TerminalItemType.SUCCESS))
+            }
+            "stop" -> {
+                musicMgr.stop()
+                callbacks.onAddLog(TerminalLogItem("⏹ Music playback stopped.", TerminalItemType.OUTPUT))
+            }
+            "list", "ls" -> {
+                val list = musicMgr.getPlaylist()
+                if (list.isEmpty()) {
+                    callbacks.onAddLog(TerminalLogItem("No music files found in: ${musicMgr.currentFolder}", TerminalItemType.OUTPUT))
+                    callbacks.onAddLog(TerminalLogItem("Type 'music folder select' or 'music folder <path>' to choose a folder.", TerminalItemType.BANNER))
+                } else {
+                    callbacks.onAddLog(TerminalLogItem("♫ Music Folder: ${musicMgr.currentFolder} (${list.size} tracks):", TerminalItemType.BANNER))
+                    list.take(30).forEachIndexed { index, track ->
+                        val activeMarker = if (index == musicMgr.getCurrentIndex()) "▶ " else "  "
+                        val durSec = track.durationMs / 1000
+                        val durStr = String.format("%02d:%02d", durSec / 60, durSec % 60)
+                        callbacks.onAddLog(TerminalLogItem("$activeMarker${index + 1}. ${track.title} - ${track.artist} [$durStr]", TerminalItemType.OUTPUT))
+                    }
+                    if (list.size > 30) {
+                        callbacks.onAddLog(TerminalLogItem("... and ${list.size - 30} more tracks.", TerminalItemType.OUTPUT))
+                    }
+                    callbacks.onAddLog(TerminalLogItem("Type 'music play <#>' to play a track.", TerminalItemType.BANNER))
+                }
+            }
+            "folder", "dir" -> {
+                val discovered = musicMgr.discoverAudioFolders()
+                if (args.size > 1) {
+                    val sub = args[1]
+                    if (sub.equals("select", ignoreCase = true) || sub.equals("choose", ignoreCase = true)) {
+                        callbacks.onSelectMusicFolder()
+                    } else {
+                        val num = sub.toIntOrNull()
+                        val path = if (num != null && num in 1..discovered.size) {
+                            discovered[num - 1].path
+                        } else {
+                            args.drop(1).joinToString(" ").trim()
+                        }
+                        val count = musicMgr.scanMusicFolder(path)
+                        musicMgr.currentFolder = path
+                        callbacks.onAddLog(TerminalLogItem("📁 Music folder set to: $path ($count tracks found)", TerminalItemType.SUCCESS))
+                    }
+                } else {
+                    val count = musicMgr.getPlaylist().size
+                    callbacks.onAddLog(TerminalLogItem("Current music folder: ${musicMgr.currentFolder} ($count tracks)", TerminalItemType.OUTPUT))
+                    if (discovered.isNotEmpty()) {
+                        callbacks.onAddLog(TerminalLogItem("Discovered audio folders on device:", TerminalItemType.BANNER))
+                        discovered.take(5).forEachIndexed { idx, df ->
+                            val marker = if (df.path == musicMgr.currentFolder) "▶ " else "  "
+                            callbacks.onAddLog(TerminalLogItem("$marker${idx + 1}. ${df.path} (${df.trackCount} tracks)", TerminalItemType.OUTPUT))
+                        }
+                        callbacks.onAddLog(TerminalLogItem("Type 'music folder <#>' or 'music folder select' or 'music folder <path>'", TerminalItemType.BANNER))
+                    } else {
+                        callbacks.onAddLog(TerminalLogItem("Usage: music folder <path> or music folder select", TerminalItemType.BANNER))
+                    }
+                }
+            }
+            "loop", "repeat" -> {
+                val mode = musicMgr.cycleLoopMode()
+                val label = when (mode) {
+                    1 -> "🔁 Loop All"
+                    2 -> "🔂 Loop One"
+                    else -> "➡️ Loop Off"
+                }
+                callbacks.onAddLog(TerminalLogItem("Loop mode: $label", TerminalItemType.SUCCESS))
+            }
+            "shuffle", "shuf" -> {
+                musicMgr.isShuffle = !musicMgr.isShuffle
+                val state = if (musicMgr.isShuffle) "🔀 Shuffle On" else "Shuffle Off"
+                callbacks.onAddLog(TerminalLogItem("Shuffle mode: $state", TerminalItemType.SUCCESS))
+            }
+            "status" -> {
+                val t = musicMgr.getCurrentTrack()
+                val state = if (musicMgr.isPlaying) "▶ Playing" else "⏸ Paused"
+                val backendName = if (musicMgr.backend == TerminalMusicManager.MusicBackend.MUSICOLET) "Musicolet" else "Standalone"
+                if (t != null) {
+                    callbacks.onAddLog(TerminalLogItem("♫ [$backendName] $state: ${t.title} by ${t.artist}", TerminalItemType.SUCCESS))
+                } else {
+                    callbacks.onAddLog(TerminalLogItem("No track currently loaded ($backendName).", TerminalItemType.OUTPUT))
+                }
+            }
+            "app", "musicolet", "openapp" -> {
+                if (musicMgr.isMusicoletInstalled()) {
+                    callbacks.onAddLog(TerminalLogItem("Launching Musicolet App...", TerminalItemType.SUCCESS))
+                    musicMgr.openMusicoletApp(context)
+                } else {
+                    callbacks.onAddLog(TerminalLogItem("Musicolet is not installed on this device.", TerminalItemType.ERROR))
+                }
+            }
+            "backend" -> {
+                if (args.size > 1) {
+                    when (args[1].lowercase()) {
+                        "musicolet", "m" -> {
+                            if (musicMgr.isMusicoletInstalled()) {
+                                musicMgr.backend = TerminalMusicManager.MusicBackend.MUSICOLET
+                                callbacks.onAddLog(TerminalLogItem("♫ Music backend set to: Musicolet [in.krosbits.musicolet]", TerminalItemType.SUCCESS))
+                            } else {
+                                callbacks.onAddLog(TerminalLogItem("Musicolet app is not installed on this device.", TerminalItemType.ERROR))
+                            }
+                        }
+                        "local", "standalone", "s" -> {
+                            musicMgr.backend = TerminalMusicManager.MusicBackend.STANDALONE
+                            callbacks.onAddLog(TerminalLogItem("♫ Music backend set to: Standalone Local Player", TerminalItemType.SUCCESS))
+                        }
+                        else -> {
+                            callbacks.onAddLog(TerminalLogItem("Usage: music backend [musicolet|local]", TerminalItemType.OUTPUT))
+                        }
+                    }
+                } else {
+                    val current = if (musicMgr.backend == TerminalMusicManager.MusicBackend.MUSICOLET) "Musicolet" else "Standalone Local Player"
+                    callbacks.onAddLog(TerminalLogItem("Current music backend: $current", TerminalItemType.SUCCESS))
+                    callbacks.onAddLog(TerminalLogItem("Usage: music backend musicolet | music backend local", TerminalItemType.OUTPUT))
+                }
+            }
+            "open", "ui", "show" -> {
+                callbacks.onOpenMusicPlayer()
+            }
+            "help", "-h", "--help" -> {
+                callbacks.onAddLog(TerminalLogItem("♫ Terminal Music Player Commands:", TerminalItemType.BANNER))
+                callbacks.onAddLog(TerminalLogItem("  music                     : Open interactive music player card", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  music play [index|title]  : Play track or resume playback", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  music pause               : Pause current playback", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  music toggle              : Toggle play / pause", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  music next | prev         : Play next / previous track", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  music stop                : Stop playback", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  music list                : List all tracks in current folder", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  music folder [path|#|sel] : View or change music folder", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  music loop                : Toggle loop (Off / All / One)", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  music shuffle             : Toggle shuffle on / off", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  music status              : View current track status", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  music app                 : Launch Musicolet app directly", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  music backend [m|local]   : Switch backend (Musicolet / Local)", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("Tip: Press ESC or tap [ESC: Bg] to let music play in background.", TerminalItemType.SUCCESS))
+            }
+            else -> {
+                callbacks.onAddLog(TerminalLogItem("Unknown music subcommand: '${args[0]}'", TerminalItemType.ERROR))
+                callbacks.onAddLog(TerminalLogItem("Commands: music [play|pause|next|prev|stop|list|folder|loop|shuffle|status|app|backend|help]", TerminalItemType.OUTPUT))
+            }
         }
     }
 
@@ -1442,6 +1780,7 @@ class TerminalCommandHandler(
             "  callb [name|num]: Call via Brilliant Connect (e.g. 'callb sam1', 'callb 017...')",
             "  wa call <name>  : Call contact on WhatsApp (or 'wac <name>')",
             "  wa msg <name>   : Message contact on WhatsApp (or 'wam <name> [text]')",
+            "  music [cmd]     : Terminal Music Player (play, pause, next, prev, list, folder, loop, shuffle)",
             "  chrome [url]    : Open URL in Chrome (e.g. 'chrome open facebook.com')",
             "",
             "Networking & Internet:",
@@ -2204,7 +2543,7 @@ class TerminalCommandHandler(
         val list = mutableListOf<TerminalSuggestion>()
 
         val commands = listOf(
-            "help", "apps", "call", "callb", "wa", "wac", "wam", "whatsapp", "chrome",
+            "help", "apps", "music", "player", "mp", "call", "callb", "wa", "wac", "wam", "whatsapp", "chrome",
             "cd", "pwd", "ls", "open", "info", "uninstall",
             "history", "pin", "unpin", "theme", "battery", "notif", "reply", "r", "time", "date",
             "device", "alias", "search", "settings", "mode", "clear"
@@ -2316,13 +2655,14 @@ class TerminalCommandHandler(
                 q.startsWith("whatsapp") -> "whatsapp call "
                 else -> "wa call "
             }
-            val target = q.removePrefix(prefix).trim()
+            val target = q.removePrefix(prefix).trim().trim('"', '\'')
             val matched = filterContactsForSuggestions(target)
             for (c in matched) {
+                val fillName = if (c.name.contains(" ")) "\"${c.name}\"" else c.name
                 list.add(
                     TerminalSuggestion(
                         displayText = "🟢 WA Call: ${c.name} (${c.number})",
-                        commandToFill = "$prefix${c.name}",
+                        commandToFill = "$prefix$fillName",
                         executeImmediately = true
                     )
                 )
@@ -2344,17 +2684,47 @@ class TerminalCommandHandler(
                 q.contains("message") -> if (q.startsWith("whatsapp")) "whatsapp message " else "wa message "
                 else -> if (q.startsWith("whatsapp")) "whatsapp msg " else "wa msg "
             }
-            val target = q.removePrefix(prefix).trim()
-            if (!target.contains(" ")) {
-                val matched = filterContactsForSuggestions(target)
-                for (c in matched) {
-                    list.add(
-                        TerminalSuggestion(
-                            displayText = "🟢 WA Msg: ${c.name} (${c.number})",
-                            commandToFill = "$prefix${c.name} ",
-                            executeImmediately = false
+            val sub = q.removePrefix(prefix)
+            val parsed = parseWhatsAppMsgInput(sub)
+
+            if (parsed.isQuoted && !parsed.isQuoteOpen) {
+                val contactName = parsed.targetRaw
+                val msg = parsed.messageRaw
+                if (msg.isEmpty()) {
+                    list.add(TerminalSuggestion("🟢 Open chat with $contactName", "$prefix\"$contactName\"", executeImmediately = true))
+                    list.add(TerminalSuggestion("📞 WA Call: $contactName", "wa call \"$contactName\"", executeImmediately = true))
+                    list.add(TerminalSuggestion("💬 \"Hello\"", "$prefix\"$contactName\" Hello", executeImmediately = true))
+                    list.add(TerminalSuggestion("💬 \"Call me\"", "$prefix\"$contactName\" Call me", executeImmediately = true))
+                    list.add(TerminalSuggestion("💬 \"Where are you?\"", "$prefix\"$contactName\" Where are you?", executeImmediately = true))
+                } else {
+                    list.add(TerminalSuggestion("🟢 Send to $contactName: \"$msg\"", "$prefix\"$contactName\" $msg", executeImmediately = true))
+                }
+            } else {
+                val target = parsed.targetRaw.trim().trim('"', '\'')
+                val msg = parsed.messageRaw
+
+                if (msg.isNotEmpty()) {
+                    val fillName = if (target.contains(" ")) "\"$target\"" else target
+                    list.add(TerminalSuggestion("🟢 Send to $target: \"$msg\"", "$prefix$fillName $msg", executeImmediately = true))
+                } else {
+                    val matched = filterContactsForSuggestions(target)
+                    for (c in matched) {
+                        val fillName = if (c.name.contains(" ")) "\"${c.name}\"" else c.name
+                        list.add(
+                            TerminalSuggestion(
+                                displayText = "🟢 WA Msg: ${c.name} (${c.number})",
+                                commandToFill = "$prefix$fillName ",
+                                executeImmediately = false
+                            )
                         )
-                    )
+                    }
+
+                    val exactMatch = matched.firstOrNull { it.name.equals(target, ignoreCase = true) }
+                    if (exactMatch != null) {
+                        val fillName = if (exactMatch.name.contains(" ")) "\"${exactMatch.name}\"" else exactMatch.name
+                        list.add(TerminalSuggestion("🟢 Open chat with ${exactMatch.name}", "$prefix$fillName", executeImmediately = true))
+                        list.add(TerminalSuggestion("📞 WA Call: ${exactMatch.name}", "wa call $fillName", executeImmediately = true))
+                    }
                 }
             }
             return list
@@ -2362,7 +2732,7 @@ class TerminalCommandHandler(
 
         if (q == "wa" || q == "whatsapp" || q.startsWith("wa ") || q.startsWith("whatsapp ")) {
             val prefix = if (q.startsWith("whatsapp")) "whatsapp " else "wa "
-            val sub = q.removePrefix(prefix).trim()
+            val sub = q.removePrefix(prefix).trim().trim('"', '\'')
 
             if (sub.isEmpty()) {
                 list.add(TerminalSuggestion("🟢 ${prefix}call ", "${prefix}call ", executeImmediately = false))
@@ -2370,17 +2740,18 @@ class TerminalCommandHandler(
 
                 val topContacts = filterContactsForSuggestions("", 4)
                 for (c in topContacts) {
+                    val fillName = if (c.name.contains(" ")) "\"${c.name}\"" else c.name
                     list.add(
                         TerminalSuggestion(
                             displayText = "🟢 WA Call: ${c.name} (${c.number})",
-                            commandToFill = "${prefix}call ${c.name}",
+                            commandToFill = "${prefix}call $fillName",
                             executeImmediately = true
                         )
                     )
                     list.add(
                         TerminalSuggestion(
                             displayText = "🟢 WA Msg: ${c.name} (${c.number})",
-                            commandToFill = "${prefix}msg ${c.name} ",
+                            commandToFill = "${prefix}msg $fillName ",
                             executeImmediately = false
                         )
                     )
@@ -2395,17 +2766,18 @@ class TerminalCommandHandler(
 
                 val matched = filterContactsForSuggestions(sub, 5)
                 for (c in matched) {
+                    val fillName = if (c.name.contains(" ")) "\"${c.name}\"" else c.name
                     list.add(
                         TerminalSuggestion(
                             displayText = "🟢 WA Call: ${c.name} (${c.number})",
-                            commandToFill = "${prefix}call ${c.name}",
+                            commandToFill = "${prefix}call $fillName",
                             executeImmediately = true
                         )
                     )
                     list.add(
                         TerminalSuggestion(
                             displayText = "🟢 WA Msg: ${c.name} (${c.number})",
-                            commandToFill = "${prefix}msg ${c.name} ",
+                            commandToFill = "${prefix}msg $fillName ",
                             executeImmediately = false
                         )
                     )
@@ -2417,8 +2789,8 @@ class TerminalCommandHandler(
         if (q == "callb" || q == "dialb" || q.startsWith("callb ") || q.startsWith("dialb ")) {
             val prefix = if (q.startsWith("dialb")) "dialb " else "callb "
             val target = when {
-                q.startsWith("callb ") -> q.removePrefix("callb ").trim()
-                q.startsWith("dialb ") -> q.removePrefix("dialb ").trim()
+                q.startsWith("callb ") -> q.removePrefix("callb ").trim().trim('"', '\'')
+                q.startsWith("dialb ") -> q.removePrefix("dialb ").trim().trim('"', '\'')
                 else -> ""
             }
 
@@ -2436,10 +2808,11 @@ class TerminalCommandHandler(
 
             val matched = filterContactsForSuggestions(target)
             for (c in matched) {
+                val fillName = if (c.name.contains(" ")) "\"${c.name}\"" else c.name
                 list.add(
                     TerminalSuggestion(
                         displayText = "✨ Brilliant: ${c.name} (${c.number})",
-                        commandToFill = "$prefix${c.name}",
+                        commandToFill = "$prefix$fillName",
                         executeImmediately = true
                     )
                 )
@@ -2460,8 +2833,8 @@ class TerminalCommandHandler(
         if (q == "call" || q == "dial" || q.startsWith("call ") || q.startsWith("dial ")) {
             val prefix = if (q.startsWith("dial")) "dial " else "call "
             val target = when {
-                q.startsWith("call ") -> q.removePrefix("call ").trim()
-                q.startsWith("dial ") -> q.removePrefix("dial ").trim()
+                q.startsWith("call ") -> q.removePrefix("call ").trim().trim('"', '\'')
+                q.startsWith("dial ") -> q.removePrefix("dial ").trim().trim('"', '\'')
                 else -> ""
             }
 
@@ -2479,10 +2852,11 @@ class TerminalCommandHandler(
 
             val matched = filterContactsForSuggestions(target)
             for (c in matched) {
+                val fillName = if (c.name.contains(" ")) "\"${c.name}\"" else c.name
                 list.add(
                     TerminalSuggestion(
                         displayText = "📞 ${c.name} (${c.number})",
-                        commandToFill = "$prefix${c.name}",
+                        commandToFill = "$prefix$fillName",
                         executeImmediately = true
                     )
                 )
@@ -2496,6 +2870,73 @@ class TerminalCommandHandler(
                         executeImmediately = true
                     )
                 )
+            }
+            return list
+        }
+
+        if (q == "music" || q == "player" || q == "mp" || q.startsWith("music ") || q.startsWith("player ") || q.startsWith("mp ")) {
+            val musicMgr = TerminalMusicManager.getInstance(context)
+            val prefix = when {
+                q.startsWith("player ") -> "player "
+                q.startsWith("mp ") -> "mp "
+                q.startsWith("music ") -> "music "
+                else -> "music "
+            }
+            val sub = q.removePrefix(prefix).trim()
+
+            if (sub.isEmpty()) {
+                list.add(TerminalSuggestion("♫ Open Music Player", "${prefix}open", executeImmediately = true))
+                val isPlaying = musicMgr.isPlaying
+                if (isPlaying) {
+                    list.add(TerminalSuggestion("⏸ Pause", "${prefix}pause", executeImmediately = true))
+                } else {
+                    list.add(TerminalSuggestion("▶ Play", "${prefix}play", executeImmediately = true))
+                }
+                list.add(TerminalSuggestion("⏭ Next", "${prefix}next", executeImmediately = true))
+                list.add(TerminalSuggestion("⏮ Prev", "${prefix}prev", executeImmediately = true))
+                if (musicMgr.isMusicoletInstalled()) {
+                    list.add(TerminalSuggestion("🎵 Open Musicolet App", "${prefix}app", executeImmediately = true))
+                }
+                list.add(TerminalSuggestion("📋 List Tracks", "${prefix}list", executeImmediately = true))
+                list.add(TerminalSuggestion("📁 Select Folder", "${prefix}folder", executeImmediately = true))
+                list.add(TerminalSuggestion("⚙️ Backend (Musicolet/Local)", "${prefix}backend", executeImmediately = false))
+                list.add(TerminalSuggestion("🔁 Toggle Loop", "${prefix}loop", executeImmediately = true))
+                list.add(TerminalSuggestion("🔀 Toggle Shuffle", "${prefix}shuffle", executeImmediately = true))
+                list.add(TerminalSuggestion("❓ Music Help", "${prefix}help", executeImmediately = true))
+                list.add(TerminalSuggestion("⏹ Stop", "${prefix}stop", executeImmediately = true))
+            } else if (sub.startsWith("backend")) {
+                list.add(TerminalSuggestion("🎵 ${prefix}backend musicolet (Use Musicolet)", "${prefix}backend musicolet", executeImmediately = true))
+                list.add(TerminalSuggestion("📁 ${prefix}backend local (Use Local Folder)", "${prefix}backend local", executeImmediately = true))
+            } else if (sub.startsWith("play")) {
+                val query = sub.removePrefix("play").trim()
+                val playlist = musicMgr.getPlaylist()
+                if (query.isEmpty()) {
+                    list.add(TerminalSuggestion("▶ Play/Resume", "${prefix}play", executeImmediately = true))
+                    playlist.take(5).forEachIndexed { idx, track ->
+                        list.add(TerminalSuggestion("▶ ${idx + 1}. ${track.title}", "${prefix}play ${idx + 1}", executeImmediately = true))
+                    }
+                } else {
+                    val filtered = playlist.filter {
+                        it.title.lowercase().contains(query) || it.artist.lowercase().contains(query)
+                    }.take(5)
+                    for (t in filtered) {
+                        val originalIdx = playlist.indexOf(t) + 1
+                        list.add(TerminalSuggestion("▶ $originalIdx. ${t.title}", "${prefix}play $originalIdx", executeImmediately = true))
+                    }
+                }
+            } else if (sub.startsWith("folder") || sub.startsWith("dir")) {
+                list.add(TerminalSuggestion("📁 ${prefix}folder select (Browse folders)", "${prefix}folder select", executeImmediately = true))
+                val discovered = musicMgr.discoverAudioFolders()
+                discovered.take(4).forEachIndexed { idx, df ->
+                    list.add(TerminalSuggestion("📁 ${idx + 1}. ${df.name} (${df.trackCount} tracks)", "${prefix}folder ${idx + 1}", executeImmediately = true))
+                }
+            } else {
+                val subcommands = listOf("play", "pause", "next", "prev", "list", "folder", "loop", "shuffle", "stop", "status", "app", "backend", "help")
+                for (sc in subcommands) {
+                    if (sc.startsWith(sub)) {
+                        list.add(TerminalSuggestion("♫ $prefix$sc", "$prefix$sc", executeImmediately = sc != "play" && sc != "folder"))
+                    }
+                }
             }
             return list
         }

@@ -53,6 +53,10 @@ class Prefs(context: Context) {
     private val TERMINAL_PINNED_APPS = "TERMINAL_PINNED_APPS"
     private val TERMINAL_NOTIFICATIONS_ENABLED = "TERMINAL_NOTIFICATIONS_ENABLED"
     private val TERMINAL_NOTIFICATION_APPS = "TERMINAL_NOTIFICATION_APPS"
+    private val TERMINAL_MUSIC_FOLDER = "TERMINAL_MUSIC_FOLDER"
+    private val TERMINAL_MUSIC_SHUFFLE = "TERMINAL_MUSIC_SHUFFLE"
+    private val TERMINAL_MUSIC_LOOP = "TERMINAL_MUSIC_LOOP"
+    private val TERMINAL_MUSIC_BACKEND = "TERMINAL_MUSIC_BACKEND"
 
     private val APP_NAME_1 = "APP_NAME_1"
     private val APP_NAME_2 = "APP_NAME_2"
@@ -685,4 +689,20 @@ class Prefs(context: Context) {
     var terminalNotificationApps: Set<String>
         get() = prefs.getStringSet(TERMINAL_NOTIFICATION_APPS, emptySet()) ?: emptySet()
         set(value) = prefs.edit { putStringSet(TERMINAL_NOTIFICATION_APPS, value) }
+
+    var terminalMusicFolder: String
+        get() = prefs.getString(TERMINAL_MUSIC_FOLDER, "/storage/emulated/0/Music") ?: "/storage/emulated/0/Music"
+        set(value) = prefs.edit { putString(TERMINAL_MUSIC_FOLDER, value) }
+
+    var terminalMusicShuffle: Boolean
+        get() = prefs.getBoolean(TERMINAL_MUSIC_SHUFFLE, false)
+        set(value) = prefs.edit { putBoolean(TERMINAL_MUSIC_SHUFFLE, value) }
+
+    var terminalMusicLoop: Int // 0: Off, 1: Loop All, 2: Loop One
+        get() = prefs.getInt(TERMINAL_MUSIC_LOOP, 1)
+        set(value) = prefs.edit { putInt(TERMINAL_MUSIC_LOOP, value) }
+
+    var terminalMusicBackend: String // "musicolet" or "standalone"
+        get() = prefs.getString(TERMINAL_MUSIC_BACKEND, "musicolet") ?: "musicolet"
+        set(value) = prefs.edit { putString(TERMINAL_MUSIC_BACKEND, value) }
 }

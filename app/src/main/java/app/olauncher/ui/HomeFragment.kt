@@ -68,6 +68,16 @@ import app.olauncher.ui.terminal.TerminalTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.widget.EditText
+import android.widget.SeekBar
+import androidx.activity.result.contract.ActivityResultContracts
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import app.olauncher.service.TerminalMusicManager
+import app.olauncher.service.MusicTrack
+import app.olauncher.ui.terminal.TerminalItemType
 
 class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListener {
 
@@ -84,6 +94,61 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     private var isReceiverRegistered = false
     private var lastLoggedNotificationMsg: String? = null
     private var lastLoggedNotificationTime: Long = 0L
+
+    private val selectMusicFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            try {
+                requireContext().contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+            val path = resolveTreeUriToPath(uri)
+            val musicMgr = TerminalMusicManager.getInstance(requireContext())
+            val count = musicMgr.scanMusicFolder(path)
+            musicMgr.currentFolder = path
+            terminalLogAdapter?.addItem(TerminalLogItem("♫ Music folder set to: $path (Found $count tracks)", TerminalItemType.SUCCESS))
+            binding.rvTerminalLog.scrollToPosition(terminalLogAdapter?.itemCount?.minus(1) ?: 0)
+        }
+    }
+
+    private val requestAudioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        val granted = permissions.entries.any { it.value }
+        if (granted) {
+            val musicMgr = TerminalMusicManager.getInstance(requireContext())
+            val count = musicMgr.scanMusicFolder(musicMgr.currentFolder)
+            if (count == 0) {
+                val discovered = musicMgr.discoverAudioFolders(forceRefresh = true)
+                val best = discovered.firstOrNull { it.trackCount > 0 }
+                if (best != null) {
+                    musicMgr.currentFolder = best.path
+                }
+            }
+        }
+    }
+
+    private fun checkAudioPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun requestAudioPermissionIfNeeded() {
+        if (!checkAudioPermission()) {
+            val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                arrayOf(Manifest.permission.READ_MEDIA_AUDIO)
+            } else {
+                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+            requestAudioPermissionLauncher.launch(perms)
+        }
+    }
 
     private val terminalBroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -958,6 +1023,20 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                         requestPermissions(permissions, 1002)
                     }
                 }
+
+                override fun onOpenMusicPlayer() {
+                    requireActivity().runOnUiThread {
+                        requestAudioPermissionIfNeeded()
+                        binding.includedMusicPlayer?.llMusicPlayerRoot?.visibility = View.VISIBLE
+                    }
+                }
+
+                override fun onSelectMusicFolder() {
+                    requireActivity().runOnUiThread {
+                        requestAudioPermissionIfNeeded()
+                        showMusicFolderSelectionDialog()
+                    }
+                }
             }
         )
 
@@ -1061,7 +1140,14 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 binding.etTerminalInput.setSelection(pos)
             },
             onEscPressed = {
-                binding.etTerminalInput.setText("")
+                val mpRoot = binding.includedMusicPlayer?.llMusicPlayerRoot
+                if (mpRoot != null && mpRoot.visibility == View.VISIBLE) {
+                    mpRoot.visibility = View.GONE
+                    terminalLogAdapter?.addItem(TerminalLogItem("♫ Music playing in background. Type 'music' to return.", TerminalItemType.BANNER))
+                    binding.rvTerminalLog.scrollToPosition(terminalLogAdapter?.itemCount?.minus(1) ?: 0)
+                } else {
+                    binding.etTerminalInput.setText("")
+                }
             }
         )
 
@@ -1085,6 +1171,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         }
 
         updateKeyboardVisibility(prefs.terminalKeyboardVisible)
+        setupMusicPlayerUI()
 
         binding.btnToggleKeyboard.setOnClickListener {
             prefs.terminalKeyboardVisible = !prefs.terminalKeyboardVisible
@@ -1184,6 +1271,268 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.etTerminalInput.setTextColor(theme.textColor)
         binding.etTerminalInput.setHintTextColor(theme.secondaryColor)
         binding.btnToggleKeyboard.setTextColor(theme.accentColor)
+
+        binding.includedMusicPlayer?.let { mp ->
+            mp.llMusicPlayerRoot.setBackgroundColor(theme.bgColor)
+            mp.tvMusicHeaderTitle.setTextColor(theme.accentColor)
+            mp.btnMusicEsc.setTextColor(theme.promptColor)
+            mp.tvMusicTitle.setTextColor(theme.textColor)
+            mp.tvMusicArtist.setTextColor(theme.secondaryColor)
+            mp.tvMusicSoundWave.setTextColor(theme.promptColor)
+            mp.tvMusicTimeElapsed.setTextColor(theme.secondaryColor)
+            mp.tvMusicTimeTotal.setTextColor(theme.secondaryColor)
+            mp.btnMusicPrev.setTextColor(theme.accentColor)
+            mp.btnMusicPlayPause.setTextColor(theme.promptColor)
+            mp.btnMusicNext.setTextColor(theme.accentColor)
+            mp.btnMusicLoop.setTextColor(theme.secondaryColor)
+            mp.btnMusicShuffle.setTextColor(theme.secondaryColor)
+            mp.btnMusicFolder.setTextColor(theme.secondaryColor)
+            mp.tvMusicStatusTip.setTextColor(theme.secondaryColor)
+        }
+    }
+
+    private fun setupMusicPlayerUI() {
+        val musicMgr = TerminalMusicManager.getInstance(requireContext())
+        val mp = binding.includedMusicPlayer ?: return
+
+        mp.btnMusicEsc.setOnClickListener {
+            mp.llMusicPlayerRoot.visibility = View.GONE
+            terminalLogAdapter?.addItem(TerminalLogItem("♫ Music playing in background. Type 'music' to return.", TerminalItemType.BANNER))
+            binding.rvTerminalLog.scrollToPosition(terminalLogAdapter?.itemCount?.minus(1) ?: 0)
+        }
+
+        mp.btnMusicPlayPause.setOnClickListener {
+            musicMgr.togglePlayPause()
+        }
+
+        mp.btnMusicPrev.setOnClickListener {
+            musicMgr.playPrev()
+        }
+
+        mp.btnMusicNext.setOnClickListener {
+            musicMgr.playNext()
+        }
+
+        mp.btnMusicLoop.setOnClickListener {
+            val mode = musicMgr.cycleLoopMode()
+            mp.btnMusicLoop.text = when (mode) {
+                1 -> "[🔁 ALL]"
+                2 -> "[🔂 ONE]"
+                else -> "[➡️ OFF]"
+            }
+        }
+
+        mp.btnMusicShuffle.setOnClickListener {
+            musicMgr.isShuffle = !musicMgr.isShuffle
+            mp.btnMusicShuffle.text = if (musicMgr.isShuffle) "[🔀 ON]" else "[🔀 OFF]"
+        }
+
+        mp.btnMusicFolder.setOnClickListener {
+            showMusicFolderSelectionDialog()
+        }
+
+        mp.sbMusicProgress.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    val track = musicMgr.getCurrentTrack()
+                    if (track != null && track.durationMs > 0) {
+                        val seekMs = (progress / 1000f * track.durationMs).toLong()
+                        mp.tvMusicTimeElapsed.text = formatDuration(seekMs)
+                    }
+                }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                val track = musicMgr.getCurrentTrack()
+                if (seekBar != null && track != null && track.durationMs > 0) {
+                    val seekMs = (seekBar.progress / 1000f * track.durationMs).toLong()
+                    musicMgr.seekTo(seekMs)
+                }
+            }
+        })
+
+        musicMgr.addListener(object : TerminalMusicManager.MusicListener {
+            override fun onTrackChanged(track: MusicTrack?, isPlaying: Boolean) {
+                activity?.runOnUiThread {
+                    if (_binding == null) return@runOnUiThread
+                    val isMusicolet = musicMgr.backend == TerminalMusicManager.MusicBackend.MUSICOLET
+                    mp.tvMusicHeaderTitle.text = if (isMusicolet) "♫ MUSICOLET PLAYER" else "♫ TERMINAL MUSIC PLAYER"
+                    if (track != null) {
+                        if (isMusicolet) {
+                            mp.tvMusicTitle.text = track.title
+                            mp.tvMusicArtist.text = "${track.artist} • [Musicolet]"
+                        } else {
+                            val currIdx = musicMgr.getCurrentIndex() + 1
+                            val total = musicMgr.getPlaylist().size
+                            mp.tvMusicTitle.text = "$currIdx. ${track.title}"
+                            mp.tvMusicArtist.text = "${track.artist} • [$currIdx/$total]"
+                        }
+                        mp.tvMusicTimeTotal.text = formatDuration(track.durationMs)
+                    } else {
+                        mp.tvMusicTitle.text = "No Track Loaded"
+                        mp.tvMusicArtist.text = if (isMusicolet) "Open Musicolet or tap Play" else "Select folder or type 'music play'"
+                        mp.tvMusicTimeElapsed.text = "00:00"
+                        mp.tvMusicTimeTotal.text = "00:00"
+                        mp.sbMusicProgress.progress = 0
+                    }
+                    mp.btnMusicPlayPause.text = if (isPlaying) "[⏸ PAUSE]" else "[▶ PLAY]"
+                }
+            }
+
+            override fun onPlaybackStateChanged(isPlaying: Boolean) {
+                activity?.runOnUiThread {
+                    if (_binding == null) return@runOnUiThread
+                    mp.btnMusicPlayPause.text = if (isPlaying) "[⏸ PAUSE]" else "[▶ PLAY]"
+                    if (!isPlaying) {
+                        mp.tvMusicSoundWave.text = " ▂▃▅▆▇█▇▆▅▃▂ ▄▆█▇▅▃▂ "
+                    }
+                }
+            }
+
+            override fun onProgressUpdate(positionMs: Long, durationMs: Long) {
+                activity?.runOnUiThread {
+                    if (_binding == null) return@runOnUiThread
+                    mp.tvMusicTimeElapsed.text = formatDuration(positionMs)
+                    if (durationMs > 0) {
+                        mp.tvMusicTimeTotal.text = formatDuration(durationMs)
+                        val ratio = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                        mp.sbMusicProgress.progress = (ratio * 1000).toInt()
+                    }
+                }
+            }
+
+            override fun onSoundWaveUpdate(waveFrame: String) {
+                activity?.runOnUiThread {
+                    if (_binding == null) return@runOnUiThread
+                    mp.tvMusicSoundWave.text = waveFrame
+                }
+            }
+
+            override fun onFolderScanned(trackCount: Int, folderPath: String) {
+                activity?.runOnUiThread {
+                    if (_binding == null) return@runOnUiThread
+                    if (musicMgr.backend == TerminalMusicManager.MusicBackend.STANDALONE && musicMgr.getCurrentTrack() == null) {
+                        mp.tvMusicArtist.text = "$trackCount tracks found in $folderPath"
+                    }
+                }
+            }
+        })
+    }
+
+    private fun formatDuration(ms: Long): String {
+        val totalSec = ms / 1000
+        val min = totalSec / 60
+        val sec = totalSec % 60
+        return String.format(Locale.getDefault(), "%02d:%02d", min, sec)
+    }
+
+    private fun resolveTreeUriToPath(uri: Uri): String {
+        return try {
+            val docId = DocumentsContract.getTreeDocumentId(uri)
+            if (docId.contains(":")) {
+                val parts = docId.split(":", limit = 2)
+                val volume = parts[0]
+                val subPath = if (parts.size > 1) parts[1].trimStart('/') else ""
+                if (volume.equals("primary", ignoreCase = true)) {
+                    "/storage/emulated/0" + if (subPath.isNotEmpty()) "/$subPath" else ""
+                } else {
+                    "/storage/$volume" + if (subPath.isNotEmpty()) "/$subPath" else ""
+                }
+            } else {
+                "/storage/emulated/0/$docId"
+            }
+        } catch (e: Exception) {
+            "/storage/emulated/0/Music"
+        }
+    }
+
+    private fun showMusicFolderSelectionDialog() {
+        requestAudioPermissionIfNeeded()
+        val musicMgr = TerminalMusicManager.getInstance(requireContext())
+        val optionsList = mutableListOf<String>()
+        val actionsList = mutableListOf<() -> Unit>()
+
+        if (musicMgr.isMusicoletInstalled()) {
+            val isMusicolet = musicMgr.backend == TerminalMusicManager.MusicBackend.MUSICOLET
+            optionsList.add("🎵 Open Musicolet App")
+            actionsList.add {
+                musicMgr.openMusicoletApp(requireContext())
+            }
+
+            val toggleBackendLabel = if (isMusicolet) {
+                "🔄 Switch to Standalone Local Player"
+            } else {
+                "🔄 Switch to Musicolet Backend"
+            }
+            optionsList.add(toggleBackendLabel)
+            actionsList.add {
+                val newBackend = if (isMusicolet) TerminalMusicManager.MusicBackend.STANDALONE else TerminalMusicManager.MusicBackend.MUSICOLET
+                musicMgr.backend = newBackend
+                val name = if (newBackend == TerminalMusicManager.MusicBackend.MUSICOLET) "Musicolet" else "Standalone Local Player"
+                terminalLogAdapter?.addItem(TerminalLogItem("♫ Music backend switched to: $name", TerminalItemType.SUCCESS))
+                binding.rvTerminalLog.scrollToPosition(terminalLogAdapter?.itemCount?.minus(1) ?: 0)
+            }
+        }
+
+        val discovered = musicMgr.discoverAudioFolders()
+        for (df in discovered.take(4)) {
+            val isCurrent = df.path == musicMgr.currentFolder && musicMgr.backend == TerminalMusicManager.MusicBackend.STANDALONE
+            val marker = if (isCurrent) "✓ " else ""
+            optionsList.add("$marker${df.name} (${df.trackCount} tracks)")
+            actionsList.add {
+                musicMgr.backend = TerminalMusicManager.MusicBackend.STANDALONE
+                val count = musicMgr.scanMusicFolder(df.path)
+                musicMgr.currentFolder = df.path
+                terminalLogAdapter?.addItem(TerminalLogItem("♫ Music folder set to: ${df.path} (Found $count tracks)", TerminalItemType.SUCCESS))
+                binding.rvTerminalLog.scrollToPosition(terminalLogAdapter?.itemCount?.minus(1) ?: 0)
+            }
+        }
+
+        optionsList.add("📁 Browse Folders... (System File Picker)")
+        actionsList.add {
+            try {
+                selectMusicFolderLauncher.launch(null)
+            } catch (e: Exception) {
+                Toast.makeText(requireContext(), "Could not open folder picker: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        optionsList.add("✏️ Custom Path (Type in dialog)")
+        actionsList.add {
+            showCustomFolderInputDialog()
+        }
+
+        AlertDialog.Builder(requireContext())
+            .setTitle("Music Options & Folders")
+            .setItems(optionsList.toTypedArray()) { _, which ->
+                actionsList.getOrNull(which)?.invoke()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showCustomFolderInputDialog() {
+        val musicMgr = TerminalMusicManager.getInstance(requireContext())
+        val input = EditText(requireContext()).apply {
+            setText(musicMgr.currentFolder)
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(requireContext())
+            .setTitle("Enter Music Folder Path")
+            .setView(input)
+            .setPositiveButton("Set") { _, _ ->
+                val path = input.text.toString().trim()
+                if (path.isNotEmpty()) {
+                    val count = musicMgr.scanMusicFolder(path)
+                    musicMgr.currentFolder = path
+                    terminalLogAdapter?.addItem(TerminalLogItem("♫ Music folder set to: $path (Found $count tracks)", TerminalItemType.SUCCESS))
+                    binding.rvTerminalLog.scrollToPosition(terminalLogAdapter?.itemCount?.minus(1) ?: 0)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

@@ -285,6 +285,10 @@
 
         </RelativeLayout>
 
+        <include
+            android:id="@+id/includedMusicPlayer"
+            layout="@layout/layout_terminal_music_player" />
+
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rvTerminalLog"
             android:layout_width="match_parent"

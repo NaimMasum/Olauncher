@@ -19,6 +19,10 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.os.bundleOf
+import androidx.activity.result.contract.ActivityResultContracts
+import android.provider.DocumentsContract
+import android.widget.EditText
+import app.olauncher.service.TerminalMusicManager
 import androidx.lifecycle.ViewModelProvider
 import androidx.navigation.fragment.findNavController
 import app.olauncher.BuildConfig
@@ -61,6 +65,40 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
     private val binding get() = _binding!!
     private val showPentastic = System.currentTimeMillis() % 2 == 0L
     private var dialog: OlDialog? = null
+
+    private val selectMusicFolderSettingsLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            try {
+                requireContext().contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+            val path = try {
+                val docId = DocumentsContract.getTreeDocumentId(uri)
+                if (docId.contains(":")) {
+                    val parts = docId.split(":", limit = 2)
+                    val volume = parts[0]
+                    val subPath = if (parts.size > 1) parts[1].trimStart('/') else ""
+                    if (volume.equals("primary", ignoreCase = true)) {
+                        "/storage/emulated/0" + if (subPath.isNotEmpty()) "/$subPath" else ""
+                    } else {
+                        "/storage/$volume" + if (subPath.isNotEmpty()) "/$subPath" else ""
+                    }
+                } else {
+                    "/storage/emulated/0/$docId"
+                }
+            } catch (e: Exception) {
+                "/storage/emulated/0/Music"
+            }
+            prefs.terminalMusicFolder = path
+            TerminalMusicManager.getInstance(requireContext()).currentFolder = path
+            populateTerminalMusicFolder()
+            requireContext().showToast("Music folder updated")
+        }
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentSettingsBinding.inflate(inflater, container, false)
@@ -119,6 +157,7 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
             R.id.tvTerminalPinnedApps, R.id.flTerminalPinnedApps -> showManagePinnedAppsDialog()
             R.id.tvTerminalNotifications, R.id.flTerminalNotifications -> toggleTerminalNotifications()
             R.id.tvTerminalNotificationApps -> showNotificationAppsDialog()
+            R.id.tvTerminalMusicFolder, R.id.flTerminalMusicFolder -> showMusicFolderDialog()
             R.id.olauncherHiddenApps -> showHiddenApps()
             R.id.moreFeatures -> viewModel.showDialog.postValue(Constants.Dialog.PRO_MESSAGE)
             R.id.screenTimeOnOff -> viewModel.showDialog.postValue(Constants.Dialog.DIGITAL_WELLBEING)
@@ -210,6 +249,8 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         binding.tvTerminalNotifications?.setOnClickListener(this)
         binding.flTerminalNotifications?.setOnClickListener(this)
         binding.tvTerminalNotificationApps?.setOnClickListener(this)
+        binding.tvTerminalMusicFolder?.setOnClickListener(this)
+        binding.flTerminalMusicFolder?.setOnClickListener(this)
 
         binding.share.setOnClickListener(this)
         binding.rate.setOnClickListener(this)
@@ -397,9 +438,75 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         binding.flTerminalPinnedApps?.visibility = if (prefs.terminalMode) View.VISIBLE else View.GONE
         binding.flTerminalNotifications?.visibility = if (prefs.terminalMode) View.VISIBLE else View.GONE
         binding.flTerminalNotificationApps?.visibility = if (prefs.terminalMode && prefs.terminalNotificationsEnabled) View.VISIBLE else View.GONE
+        binding.flTerminalMusicFolder?.visibility = if (prefs.terminalMode) View.VISIBLE else View.GONE
         populateTerminalPinnedApps()
         populateTerminalNotifications()
         populateTerminalNotificationApps()
+        populateTerminalMusicFolder()
+    }
+
+    private fun populateTerminalMusicFolder() {
+        val folder = prefs.terminalMusicFolder
+        val display = if (folder.length > 25) "..." + folder.takeLast(22) else folder
+        binding.tvTerminalMusicFolder?.text = display
+    }
+
+    private fun showMusicFolderDialog() {
+        val musicMgr = TerminalMusicManager.getInstance(requireContext())
+        val discovered = musicMgr.discoverAudioFolders()
+        val optionsList = mutableListOf<String>()
+        val actionsList = mutableListOf<() -> Unit>()
+
+        for (df in discovered.take(5)) {
+            val isCurrent = df.path == prefs.terminalMusicFolder
+            val marker = if (isCurrent) "✓ " else ""
+            optionsList.add("$marker${df.name} (${df.trackCount} tracks)")
+            actionsList.add {
+                prefs.terminalMusicFolder = df.path
+                musicMgr.currentFolder = df.path
+                populateTerminalMusicFolder()
+                requireContext().showToast("Music folder: ${df.name}")
+            }
+        }
+
+        optionsList.add("📁 Browse Folders... (System File Picker)")
+        actionsList.add {
+            try {
+                selectMusicFolderSettingsLauncher.launch(null)
+            } catch (e: Exception) {
+                requireContext().showToast("Could not open file picker")
+            }
+        }
+
+        optionsList.add("✏️ Custom Path (Type in dialog)")
+        actionsList.add {
+            val input = EditText(requireContext()).apply {
+                setText(prefs.terminalMusicFolder)
+                setSelection(text.length)
+            }
+            AlertDialog.Builder(requireContext())
+                .setTitle("Enter Music Folder Path")
+                .setView(input)
+                .setPositiveButton("Set") { _, _ ->
+                    val path = input.text.toString().trim()
+                    if (path.isNotEmpty()) {
+                        prefs.terminalMusicFolder = path
+                        musicMgr.currentFolder = path
+                        populateTerminalMusicFolder()
+                        requireContext().showToast("Music folder updated")
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        AlertDialog.Builder(requireContext())
+            .setTitle("Select Music Folder")
+            .setItems(optionsList.toTypedArray()) { _, which ->
+                actionsList.getOrNull(which)?.invoke()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun isNotificationAccessGranted(): Boolean {
