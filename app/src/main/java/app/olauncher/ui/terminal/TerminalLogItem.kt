@@ -15,5 +15,7 @@ enum class TerminalItemType {
 data class TerminalLogItem(
     val text: CharSequence,
     val type: TerminalItemType = TerminalItemType.OUTPUT,
-    val appModel: AppModel.App? = null
+    val appModel: AppModel.App? = null,
+    val notificationId: Int? = null,
+    val canReply: Boolean = false
 )

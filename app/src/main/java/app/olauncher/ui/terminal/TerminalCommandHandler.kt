@@ -17,6 +17,11 @@ import android.text.SpannableStringBuilder
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import android.Manifest
+import android.content.pm.PackageManager
+import android.provider.ContactsContract
+import android.util.Log
 import app.olauncher.service.TerminalNotificationListenerService
 import app.olauncher.BuildConfig
 import app.olauncher.data.AppModel
@@ -60,6 +65,7 @@ class TerminalCommandHandler(
         fun onPinnedAppsChanged()
         fun onPathChanged(displayPath: String)
         fun onRunningStateChanged(isRunning: Boolean)
+        fun onRequestPermissions(permissions: Array<String>)
     }
 
     private var currentWorkingDir: File = getDefaultDirectory()
@@ -184,6 +190,19 @@ class TerminalCommandHandler(
         }
     }
 
+    fun addNotification(record: TerminalNotificationListenerService.NotificationRecord) {
+        val item = formatNotificationItem(
+            id = record.id,
+            time = record.time,
+            appLabel = record.appLabel,
+            packageName = record.packageName,
+            title = record.title,
+            text = record.text,
+            canReply = record.canReply
+        )
+        callbacks.onAddLog(item)
+    }
+
     fun addNotification(
         appLabel: String,
         packageName: String,
@@ -191,7 +210,7 @@ class TerminalCommandHandler(
         text: String,
         time: Long
     ) {
-        val item = formatNotificationItem(time, appLabel, packageName, title, text)
+        val item = formatNotificationItem(0, time, appLabel, packageName, title, text, false)
         callbacks.onAddLog(item)
     }
 
@@ -205,6 +224,18 @@ class TerminalCommandHandler(
         packageName: String,
         title: String,
         text: String
+    ): TerminalLogItem {
+        return formatNotificationItem(0, time, appLabel, packageName, title, text, false)
+    }
+
+    fun formatNotificationItem(
+        id: Int,
+        time: Long,
+        appLabel: String,
+        packageName: String,
+        title: String,
+        text: String,
+        canReply: Boolean
     ): TerminalLogItem {
         val theme = TerminalTheme.fromId(prefs.terminalTheme)
         val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -223,12 +254,21 @@ class TerminalCommandHandler(
         ssb.append(tClose)
         ssb.setSpan(ForegroundColorSpan(theme.secondaryColor), ssb.length - tClose.length, ssb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
 
-        // 2. Bell icon
-        val bell = " 🔔 "
-        ssb.append(bell)
-        ssb.setSpan(ForegroundColorSpan(Color.parseColor("#FFD54F")), ssb.length - bell.length, ssb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        // 2. Notification ID badge: only if repliable
+        if (canReply && id > 0) {
+            val idStr = " #$id"
+            ssb.append(idStr)
+            ssb.setSpan(ForegroundColorSpan(theme.accentColor), ssb.length - idStr.length, ssb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            ssb.setSpan(StyleSpan(Typeface.BOLD), ssb.length - idStr.length, ssb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
 
-        // 3. App Badge [AppName]
+        // 3. Icon: 💬 for repliable messages, 🔔 for regular alerts
+        val icon = if (canReply) " 💬 " else " 🔔 "
+        ssb.append(icon)
+        val iconColor = if (canReply) Color.parseColor("#69F0AE") else Color.parseColor("#FFD54F")
+        ssb.setSpan(ForegroundColorSpan(iconColor), ssb.length - icon.length, ssb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+        // 4. App Badge [AppName]
         val appColor = getAppNotificationColor(packageName, appLabel, theme)
         val bOpen = "["
         ssb.append(bOpen)
@@ -243,7 +283,7 @@ class TerminalCommandHandler(
         ssb.append(bClose)
         ssb.setSpan(ForegroundColorSpan(theme.secondaryColor), ssb.length - bClose.length, ssb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
 
-        // 4. Title (e.g. Sender or Subject)
+        // 5. Title (e.g. Sender or Subject)
         if (title.isNotBlank()) {
             ssb.append(" ")
             val titleStart = ssb.length
@@ -260,11 +300,19 @@ class TerminalCommandHandler(
             ssb.append(" ")
         }
 
-        // 5. Message Body
+        // 6. Message Body
         if (text.isNotBlank()) {
             val bodyStart = ssb.length
             ssb.append(text)
             ssb.setSpan(ForegroundColorSpan(theme.textColor), bodyStart, ssb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+
+        // 7. Quick Reply hint tag if repliable
+        if (canReply) {
+            val replyHint = if (id > 0) " ↳[r $id <msg>]" else " ↳[r <msg>]"
+            val hintStart = ssb.length
+            ssb.append(replyHint)
+            ssb.setSpan(ForegroundColorSpan(Color.parseColor("#50FA7B")), hintStart, ssb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
 
         // Link appModel so tapping the log item opens the corresponding application
@@ -272,7 +320,13 @@ class TerminalCommandHandler(
             it.appPackage.equals(packageName, ignoreCase = true) || it.appLabel.equals(appLabel, ignoreCase = true)
         }
 
-        return TerminalLogItem(ssb, TerminalItemType.NOTIFICATION, appModel)
+        return TerminalLogItem(
+            text = ssb,
+            type = TerminalItemType.NOTIFICATION,
+            appModel = appModel,
+            notificationId = if (canReply && id > 0) id else null,
+            canReply = canReply
+        )
     }
 
     private fun getAppNotificationColor(packageName: String, appLabel: String, theme: TerminalTheme): Int {
@@ -378,6 +432,7 @@ class TerminalCommandHandler(
             "unpin" -> handleUnpin(args)
             "battery" -> showBattery()
             "notif", "notifications" -> handleNotificationCommand(args)
+            "reply", "r" -> handleReplyCommand(args)
             "time", "date" -> showTimeAndDate()
             "device", "uname", "neofetch" -> showDeviceInfo()
             "alias" -> handleAlias(args)
@@ -422,8 +477,18 @@ class TerminalCommandHandler(
                 val number = args.joinToString(" ").trim()
                 handleCall(number)
             }
+            "callb", "dialb", "brilliant" -> {
+                val target = args.joinToString(" ").trim()
+                handleCallBrilliant(target)
+            }
             "whatsapp", "wa" -> {
                 handleWhatsApp(args)
+            }
+            "wac" -> {
+                handleWhatsApp(listOf("call") + args)
+            }
+            "wam" -> {
+                handleWhatsApp(listOf("msg") + args)
             }
             "chrome" -> {
                 handleChrome(args)
@@ -526,6 +591,142 @@ class TerminalCommandHandler(
     }
 
 
+    data class ContactEntry(
+        val name: String,
+        val number: String,
+        val normalizedNumber: String
+    )
+
+    private var cachedContacts: List<ContactEntry>? = null
+    private var lastContactsLoadTime: Long = 0L
+
+    fun getContacts(): List<ContactEntry> {
+        val now = System.currentTimeMillis()
+        val cached = cachedContacts
+        if (cached != null && (now - lastContactsLoadTime) < 30_000L) {
+            return cached
+        }
+
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return emptyList()
+        }
+
+        val list = mutableListOf<ContactEntry>()
+        val seen = mutableSetOf<String>()
+
+        try {
+            val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+            val projection = arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            )
+            val sortOrder = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+
+            context.contentResolver.query(uri, projection, null, null, sortOrder)?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+
+                while (cursor.moveToNext()) {
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx) ?: "" else ""
+                    val rawNum = if (numIdx >= 0) cursor.getString(numIdx) ?: "" else ""
+                    val cleaned = rawNum.replace("[^0-9+]".toRegex(), "")
+                    if (name.isNotBlank() && cleaned.isNotBlank()) {
+                        val key = "${name.lowercase()}|$cleaned"
+                        if (seen.add(key)) {
+                            list.add(ContactEntry(name.trim(), rawNum.trim(), cleaned))
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("TerminalContact", "Error querying contacts: ${e.message}")
+        }
+
+        cachedContacts = list
+        lastContactsLoadTime = now
+        return list
+    }
+
+    private fun findMatchingContacts(target: String): List<ContactEntry> {
+        val trimmed = target.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        val contacts = getContacts()
+        if (contacts.isEmpty()) return emptyList()
+
+        val q = trimmed.lowercase()
+        val qClean = q.replace("[^a-z0-9]".toRegex(), "")
+
+        // 1. Exact match
+        var matches = contacts.filter { it.name.equals(trimmed, ignoreCase = true) }
+
+        // 2. Alphanumeric exact match (e.g. "sam1" matches "Sam 1")
+        if (matches.isEmpty() && qClean.isNotEmpty()) {
+            matches = contacts.filter {
+                it.name.lowercase().replace("[^a-z0-9]".toRegex(), "") == qClean
+            }
+        }
+
+        // 3. Starts with match
+        if (matches.isEmpty()) {
+            matches = contacts.filter { it.name.lowercase().startsWith(q) }
+        }
+
+        // 4. Starts with alphanumeric match
+        if (matches.isEmpty() && qClean.isNotEmpty()) {
+            matches = contacts.filter {
+                it.name.lowercase().replace("[^a-z0-9]".toRegex(), "").startsWith(qClean)
+            }
+        }
+
+        // 5. Contains match
+        if (matches.isEmpty()) {
+            matches = contacts.filter { it.name.lowercase().contains(q) }
+        }
+
+        // 6. Contains alphanumeric match
+        if (matches.isEmpty() && qClean.length >= 2) {
+            matches = contacts.filter {
+                it.name.lowercase().replace("[^a-z0-9]".toRegex(), "").contains(qClean)
+            }
+        }
+
+        return matches
+    }
+
+    private fun filterContactsForSuggestions(target: String, maxCount: Int = 8): List<ContactEntry> {
+        val contacts = getContacts()
+        if (contacts.isEmpty()) return emptyList()
+
+        if (target.isBlank()) {
+            return contacts.take(maxCount)
+        }
+
+        val targetLower = target.lowercase().trim()
+        val targetClean = targetLower.replace("[^a-z0-9]".toRegex(), "")
+        val targetDigits = target.replace("[^0-9+]".toRegex(), "")
+
+        return contacts.filter { c ->
+            val nameLower = c.name.lowercase()
+            val nameClean = nameLower.replace("[^a-z0-9]".toRegex(), "")
+            nameLower.contains(targetLower) ||
+            (targetClean.isNotEmpty() && nameClean.contains(targetClean)) ||
+            (targetDigits.isNotEmpty() && c.normalizedNumber.contains(targetDigits))
+        }.sortedWith(compareBy(
+            { c ->
+                val nameLower = c.name.lowercase()
+                val nameClean = nameLower.replace("[^a-z0-9]".toRegex(), "")
+                when {
+                    nameLower == targetLower || (targetClean.isNotEmpty() && nameClean == targetClean) -> 0
+                    nameLower.startsWith(targetLower) || (targetClean.isNotEmpty() && nameClean.startsWith(targetClean)) -> 1
+                    nameLower.contains(targetLower) -> 2
+                    else -> 3
+                }
+            },
+            { it.name.lowercase() }
+        )).take(maxCount)
+    }
+
     private fun handleCall(rawTarget: String) {
         val trimmed = rawTarget.trim()
         if (trimmed.isEmpty()) {
@@ -541,16 +742,168 @@ class TerminalCommandHandler(
             return
         }
 
-        val cleaned = trimmed.replace("[^0-9+*#,;]".toRegex(), "")
-        val target = if (cleaned.isNotEmpty()) cleaned else trimmed
+        val digitsOnly = trimmed.replace("[^0-9+]".toRegex(), "")
+        val isDirectPhoneNumber = trimmed.matches("^[+*#0-9\\s\\-()]+$".toRegex()) && digitsOnly.length >= 3
+
+        if (isDirectPhoneNumber) {
+            dialOrCallNumber(digitsOnly, digitsOnly)
+            return
+        }
+
+        // Target is a name (e.g. "sam1", "Sam", "Mom")
+        val hasContactPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        if (!hasContactPerm) {
+            callbacks.onAddLog(TerminalLogItem("Contacts permission required to search by contact name.", TerminalItemType.ERROR))
+            callbacks.onRequestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE))
+            callbacks.onAddLog(TerminalLogItem("Please allow Contacts permission in the prompt, or use: call <phone_number>", TerminalItemType.OUTPUT))
+            dialOrCallNumber(trimmed, trimmed)
+            return
+        }
+
+        val contacts = getContacts()
+        if (contacts.isEmpty()) {
+            callbacks.onAddLog(TerminalLogItem("No contacts found in phonebook.", TerminalItemType.ERROR))
+            dialOrCallNumber(trimmed, trimmed)
+            return
+        }
+
+        val matches = findMatchingContacts(trimmed)
+
+        when {
+            matches.isEmpty() -> {
+                callbacks.onAddLog(TerminalLogItem("No contact found matching '$trimmed'.", TerminalItemType.ERROR))
+                callbacks.onAddLog(TerminalLogItem("Usage: call <name> or call <phone_number>", TerminalItemType.OUTPUT))
+            }
+            matches.size == 1 || matches.map { it.normalizedNumber }.distinct().size == 1 -> {
+                val match = matches[0]
+                dialOrCallNumber(match.normalizedNumber, match.name)
+            }
+            else -> {
+                callbacks.onAddLog(TerminalLogItem("Found ${matches.size} contacts matching '$trimmed':", TerminalItemType.BANNER))
+                matches.take(6).forEachIndexed { idx, c ->
+                    callbacks.onAddLog(TerminalLogItem("  ${idx + 1}. ${c.name} (${c.number})", TerminalItemType.OUTPUT))
+                }
+                val topMatch = matches[0]
+                callbacks.onAddLog(TerminalLogItem("Calling top match: ${topMatch.name} (${topMatch.number})...", TerminalItemType.SUCCESS))
+                dialOrCallNumber(topMatch.normalizedNumber, topMatch.name)
+            }
+        }
+    }
+
+    private fun dialOrCallNumber(number: String, displayName: String) {
+        val cleanNumber = number.replace("[^0-9+*#]".toRegex(), "")
+        val hasCallPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+
         try {
-            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(target)}")).apply {
+            val action = if (hasCallPerm) Intent.ACTION_CALL else Intent.ACTION_DIAL
+            val intent = Intent(action, Uri.parse("tel:$cleanNumber")).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
             context.startActivity(intent)
-            callbacks.onAddLog(TerminalLogItem("Dialing $target...", TerminalItemType.SUCCESS))
+            val actionStr = if (hasCallPerm) "Calling" else "Opening dialer for"
+            callbacks.onAddLog(TerminalLogItem("$actionStr $displayName ($cleanNumber)...", TerminalItemType.SUCCESS))
         } catch (e: Exception) {
-            callbacks.onAddLog(TerminalLogItem("Failed to open dialer: ${e.message}", TerminalItemType.ERROR))
+            try {
+                val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanNumber")).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(dialIntent)
+                callbacks.onAddLog(TerminalLogItem("Opening dialer for $displayName ($cleanNumber)...", TerminalItemType.SUCCESS))
+            } catch (e2: Exception) {
+                callbacks.onAddLog(TerminalLogItem("Failed to make call: ${e2.message}", TerminalItemType.ERROR))
+            }
+        }
+    }
+
+    private fun handleCallBrilliant(rawTarget: String) {
+        val brilliantPkg = "com.brilliant.connect.com.bd"
+        val trimmed = rawTarget.trim()
+
+        if (trimmed.isEmpty()) {
+            try {
+                val launchIntent = context.packageManager.getLaunchIntentForPackage(brilliantPkg)
+                if (launchIntent != null) {
+                    launchIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    context.startActivity(launchIntent)
+                    callbacks.onAddLog(TerminalLogItem("Opening Brilliant Connect...", TerminalItemType.SUCCESS))
+                } else {
+                    callbacks.onAddLog(TerminalLogItem("Brilliant Connect is not installed ($brilliantPkg).", TerminalItemType.ERROR))
+                }
+            } catch (e: Exception) {
+                callbacks.onAddLog(TerminalLogItem("Failed to open Brilliant Connect: ${e.message}", TerminalItemType.ERROR))
+            }
+            return
+        }
+
+        val digitsOnly = trimmed.replace("[^0-9+]".toRegex(), "")
+        val isDirectPhoneNumber = trimmed.matches("^[+*#0-9\\s\\-()]+$".toRegex()) && digitsOnly.length >= 3
+
+        if (isDirectPhoneNumber) {
+            dialBrilliantNumber(digitsOnly, digitsOnly)
+            return
+        }
+
+        // Target is a contact name (e.g. "sam1", "Mom")
+        val hasContactPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        if (!hasContactPerm) {
+            callbacks.onAddLog(TerminalLogItem("Contacts permission required to search by contact name.", TerminalItemType.ERROR))
+            callbacks.onRequestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE))
+            callbacks.onAddLog(TerminalLogItem("Please allow Contacts permission, or use: callb <phone_number>", TerminalItemType.OUTPUT))
+            dialBrilliantNumber(trimmed, trimmed)
+            return
+        }
+
+        val contacts = getContacts()
+        if (contacts.isEmpty()) {
+            callbacks.onAddLog(TerminalLogItem("No contacts found in phonebook.", TerminalItemType.ERROR))
+            dialBrilliantNumber(trimmed, trimmed)
+            return
+        }
+
+        val matches = findMatchingContacts(trimmed)
+
+        when {
+            matches.isEmpty() -> {
+                callbacks.onAddLog(TerminalLogItem("No contact found matching '$trimmed'.", TerminalItemType.ERROR))
+                callbacks.onAddLog(TerminalLogItem("Usage: callb <name> or callb <phone_number>", TerminalItemType.OUTPUT))
+            }
+            matches.size == 1 || matches.map { it.normalizedNumber }.distinct().size == 1 -> {
+                val match = matches[0]
+                dialBrilliantNumber(match.normalizedNumber, match.name)
+            }
+            else -> {
+                callbacks.onAddLog(TerminalLogItem("Found ${matches.size} contacts matching '$trimmed':", TerminalItemType.BANNER))
+                matches.take(6).forEachIndexed { idx, c ->
+                    callbacks.onAddLog(TerminalLogItem("  ${idx + 1}. ${c.name} (${c.number})", TerminalItemType.OUTPUT))
+                }
+                val topMatch = matches[0]
+                callbacks.onAddLog(TerminalLogItem("Opening Brilliant for top match: ${topMatch.name} (${topMatch.number})...", TerminalItemType.SUCCESS))
+                dialBrilliantNumber(topMatch.normalizedNumber, topMatch.name)
+            }
+        }
+    }
+
+    private fun dialBrilliantNumber(number: String, displayName: String) {
+        val brilliantPkg = "com.brilliant.connect.com.bd"
+        val cleanNumber = number.replace("[^0-9+*#]".toRegex(), "")
+
+        try {
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanNumber")).apply {
+                setPackage(brilliantPkg)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(intent)
+            callbacks.onAddLog(TerminalLogItem("Opening Brilliant Connect for $displayName ($cleanNumber)...", TerminalItemType.SUCCESS))
+        } catch (e: Exception) {
+            try {
+                val fallbackIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanNumber")).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(fallbackIntent)
+                callbacks.onAddLog(TerminalLogItem("Brilliant Connect unavailable; opened default dialer for $displayName.", TerminalItemType.OUTPUT))
+            } catch (e2: Exception) {
+                callbacks.onAddLog(TerminalLogItem("Failed to dial: ${e2.message}", TerminalItemType.ERROR))
+            }
         }
     }
 
@@ -576,90 +929,178 @@ class TerminalCommandHandler(
             return
         }
 
-        val subCmd = args[0].lowercase()
-        val rest = if (args.size > 1) args.subList(1, args.size) else emptyList()
+        val firstToken = args[0].lowercase()
+        val isCall = firstToken == "call"
+        val isMsg = firstToken == "msg" || firstToken == "message" || firstToken == "text"
 
-        val isCall = subCmd == "call"
-        val isMsg = subCmd == "msg" || subCmd == "message" || subCmd == "text"
+        val (targetQuery, messageText) = when {
+            isCall -> {
+                val target = args.drop(1).joinToString(" ").trim()
+                Pair(target, "")
+            }
+            isMsg -> {
+                if (args.size <= 1) {
+                    Pair("", "")
+                } else {
+                    val target = args[1]
+                    val msg = args.drop(2).joinToString(" ").trim()
+                    Pair(target, msg)
+                }
+            }
+            else -> {
+                // e.g. "wa sam1" or "wa sam1 hello" or "wa 01712..."
+                val target = args[0]
+                val msg = args.drop(1).joinToString(" ").trim()
+                Pair(target, msg)
+            }
+        }
 
-        val targetAndMsg = if (isCall || isMsg) rest else args
-        if (targetAndMsg.isEmpty()) {
-            val matched = findApp("whatsapp")
-            if (matched != null) callbacks.onLaunchApp(matched)
+        if (targetQuery.isBlank()) {
+            callbacks.onAddLog(TerminalLogItem("Usage: wa call <name|number> or wa msg <name|number> [message]", TerminalItemType.ERROR))
             return
         }
 
-        val firstToken = targetAndMsg[0]
-        val messageText = if (targetAndMsg.size > 1) targetAndMsg.subList(1, targetAndMsg.size).joinToString(" ") else ""
+        val digitsOnly = targetQuery.replace("[^0-9+]".toRegex(), "")
+        val isDirectPhoneNumber = targetQuery.matches("^[+*#0-9\\s\\-()]+$".toRegex()) && digitsOnly.length >= 7
 
-        val cleanedNumber = firstToken.replace("[^0-9+]".toRegex(), "")
+        if (isDirectPhoneNumber) {
+            if (isCall) {
+                callWhatsApp(digitsOnly, digitsOnly)
+            } else {
+                messageWhatsApp(digitsOnly, digitsOnly, messageText)
+            }
+            return
+        }
 
-        if (cleanedNumber.length >= 7) {
-            val formatted = cleanedNumber.removePrefix("+")
-            try {
-                val url = if (messageText.isNotBlank()) {
-                    "https://api.whatsapp.com/send?phone=$formatted&text=${Uri.encode(messageText)}"
+        // Target is a contact name
+        val hasContactPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        if (!hasContactPerm) {
+            callbacks.onAddLog(TerminalLogItem("Contacts permission required to search by contact name.", TerminalItemType.ERROR))
+            callbacks.onRequestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE))
+            callbacks.onAddLog(TerminalLogItem("Please allow Contacts permission, or use: wa ${if (isCall) "call" else "msg"} <phone_number>", TerminalItemType.OUTPUT))
+            return
+        }
+
+        val matches = findMatchingContacts(targetQuery)
+        when {
+            matches.isEmpty() -> {
+                callbacks.onAddLog(TerminalLogItem("No contact found matching '$targetQuery'.", TerminalItemType.ERROR))
+                callbacks.onAddLog(TerminalLogItem("Usage: wa ${if (isCall) "call" else "msg"} <name|number>", TerminalItemType.OUTPUT))
+            }
+            matches.size == 1 || matches.map { it.normalizedNumber }.distinct().size == 1 -> {
+                val match = matches[0]
+                if (isCall) {
+                    callWhatsApp(match.normalizedNumber, match.name)
                 } else {
-                    "https://api.whatsapp.com/send?phone=$formatted"
+                    messageWhatsApp(match.normalizedNumber, match.name, messageText)
                 }
-                val uri = Uri.parse(url)
-                val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            }
+            else -> {
+                callbacks.onAddLog(TerminalLogItem("Found ${matches.size} contacts matching '$targetQuery':", TerminalItemType.BANNER))
+                matches.take(6).forEachIndexed { idx, c ->
+                    callbacks.onAddLog(TerminalLogItem("  ${idx + 1}. ${c.name} (${c.number})", TerminalItemType.OUTPUT))
+                }
+                val topMatch = matches[0]
+                val actionDesc = if (isCall) "Calling" else "Opening chat with"
+                callbacks.onAddLog(TerminalLogItem("$actionDesc top match: ${topMatch.name} (${topMatch.number})...", TerminalItemType.SUCCESS))
+                if (isCall) {
+                    callWhatsApp(topMatch.normalizedNumber, topMatch.name)
+                } else {
+                    messageWhatsApp(topMatch.normalizedNumber, topMatch.name, messageText)
+                }
+            }
+        }
+    }
+
+    private fun callWhatsApp(phoneNumber: String, displayName: String) {
+        val cleanNumber = phoneNumber.replace("[^0-9+]".toRegex(), "")
+        val formatted = cleanNumber.removePrefix("+")
+
+        val dataId = getWhatsAppCallDataId(cleanNumber)
+        if (dataId != null) {
+            try {
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(Uri.parse("content://com.android.contacts/data/$dataId"), "vnd.android.cursor.item/vnd.com.whatsapp.voip.call")
                     setPackage("com.whatsapp")
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK
                 }
                 context.startActivity(intent)
-                val actionType = if (isCall) "calling" else if (messageText.isNotBlank()) "messaging" else "chat"
-                callbacks.onAddLog(TerminalLogItem("Opening WhatsApp ($actionType) for $cleanedNumber...", TerminalItemType.SUCCESS))
+                callbacks.onAddLog(TerminalLogItem("Calling $displayName on WhatsApp...", TerminalItemType.SUCCESS))
+                return
             } catch (e: Exception) {
-                try {
-                    val waUrl = if (messageText.isNotBlank()) {
-                        "https://wa.me/$formatted?text=${Uri.encode(messageText)}"
-                    } else {
-                        "https://wa.me/$formatted"
-                    }
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                    }
-                    context.startActivity(intent)
-                    callbacks.onAddLog(TerminalLogItem("Opening WhatsApp for $cleanedNumber...", TerminalItemType.SUCCESS))
-                } catch (e2: Exception) {
-                    callbacks.onAddLog(TerminalLogItem("Failed to open WhatsApp: ${e2.message}", TerminalItemType.ERROR))
-                }
-            }
-        } else {
-            // Target is a name or query (e.g. whatsapp john or whatsapp call john)
-            val fullTargetQuery = targetAndMsg.joinToString(" ")
-            try {
-                // If text is provided, use ACTION_SEND to WhatsApp
-                if (messageText.isNotBlank() || isMsg) {
-                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, fullTargetQuery)
-                        setPackage("com.whatsapp")
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                    }
-                    context.startActivity(sendIntent)
-                    callbacks.onAddLog(TerminalLogItem("Opening WhatsApp to share: '$fullTargetQuery'...", TerminalItemType.SUCCESS))
-                } else {
-                    // Try launching WhatsApp or opening search
-                    val matched = findApp("whatsapp")
-                    if (matched != null) {
-                        callbacks.onLaunchApp(matched)
-                    } else {
-                        val launchIntent = context.packageManager.getLaunchIntentForPackage("com.whatsapp")
-                        if (launchIntent != null) {
-                            context.startActivity(launchIntent)
-                        } else {
-                            callbacks.onAddLog(TerminalLogItem("WhatsApp is not installed.", TerminalItemType.ERROR))
-                            return
-                        }
-                    }
-                    callbacks.onAddLog(TerminalLogItem("Opened WhatsApp. Search: '$fullTargetQuery'", TerminalItemType.SUCCESS))
-                }
-            } catch (e: Exception) {
-                callbacks.onAddLog(TerminalLogItem("Failed to open WhatsApp: ${e.message}", TerminalItemType.ERROR))
+                Log.e("TerminalWA", "Direct WhatsApp call failed, falling back: ${e.message}")
             }
         }
+
+        // Fallback: Open WhatsApp chat
+        try {
+            val url = "https://api.whatsapp.com/send?phone=$formatted"
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                setPackage("com.whatsapp")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(intent)
+            callbacks.onAddLog(TerminalLogItem("Opening WhatsApp chat with $displayName ($cleanNumber)...", TerminalItemType.SUCCESS))
+        } catch (e: Exception) {
+            callbacks.onAddLog(TerminalLogItem("Failed to open WhatsApp: ${e.message}", TerminalItemType.ERROR))
+        }
+    }
+
+    private fun messageWhatsApp(phoneNumber: String, displayName: String, messageText: String) {
+        val cleanNumber = phoneNumber.replace("[^0-9+]".toRegex(), "")
+        val formatted = cleanNumber.removePrefix("+")
+
+        try {
+            val url = if (messageText.isNotBlank()) {
+                "https://api.whatsapp.com/send?phone=$formatted&text=${Uri.encode(messageText)}"
+            } else {
+                "https://api.whatsapp.com/send?phone=$formatted"
+            }
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                setPackage("com.whatsapp")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(intent)
+            val actionStr = if (messageText.isNotBlank()) "Sending WhatsApp message to" else "Opening WhatsApp chat with"
+            callbacks.onAddLog(TerminalLogItem("$actionStr $displayName ($cleanNumber)...", TerminalItemType.SUCCESS))
+        } catch (e: Exception) {
+            callbacks.onAddLog(TerminalLogItem("Failed to open WhatsApp: ${e.message}", TerminalItemType.ERROR))
+        }
+    }
+
+    private fun getWhatsAppCallDataId(phoneNumber: String): Long? {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return null
+        }
+        val cleanDigits = phoneNumber.replace("[^0-9]".toRegex(), "")
+        if (cleanDigits.length < 6) return null
+        val shortDigits = cleanDigits.takeLast(8)
+        try {
+            val projection = arrayOf(
+                ContactsContract.Data._ID,
+                ContactsContract.Data.DATA1
+            )
+            val selection = "${ContactsContract.Data.MIMETYPE} = ? AND ${ContactsContract.Data.DATA1} LIKE ?"
+            val selectionArgs = arrayOf(
+                "vnd.android.cursor.item/vnd.com.whatsapp.voip.call",
+                "%$shortDigits%"
+            )
+            context.contentResolver.query(
+                ContactsContract.Data.CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idIdx = cursor.getColumnIndex(ContactsContract.Data._ID)
+                    if (idIdx >= 0) return cursor.getLong(idIdx)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("TerminalWA", "Error querying WhatsApp voip data: ${e.message}")
+        }
+        return null
     }
 
     private fun handleChrome(args: List<String>) {
@@ -988,16 +1429,19 @@ class TerminalCommandHandler(
             "  theme [name]    : Switch theme (dracula, synthwave, tokyo, nord,",
             "                    gruvbox, solarized, cyberpunk, green, amber, red...)",
             "  battery         : Battery level, charging rate, wattage, voltage & time remaining",
-            "  notif [on|off]  : In-terminal notifications (apps, settings, test)",
+            "  notif [on|off]  : In-terminal notifications (apps, history, replies, test)",
+            "  reply <message> : Quick reply to latest incoming message (or 'r <msg>')",
+            "  reply <id> <msg>: Reply to specific notification by #ID (or 'r <id> <msg>')",
             "  device, uname   : Device hardware info & RAM",
             "  settings        : Open launcher settings",
             "  mode [gui|cli]  : Switch between Terminal and GUI mode",
             "  clear, cls      : Clear terminal screen",
             "",
             "Actions & Shortcuts:",
-            "  call [number]   : Open dialer or dial number directly (e.g. 'call', 'call 1234567890')",
-            "  whatsapp <num>  : Open WhatsApp chat/call with number (e.g. 'wa call +123456')",
-            "  whatsapp msg <num> <text> : Send message directly via WhatsApp",
+            "  call [name|num] : Call contact by name or number (e.g. 'call sam1', 'call 017...')",
+            "  callb [name|num]: Call via Brilliant Connect (e.g. 'callb sam1', 'callb 017...')",
+            "  wa call <name>  : Call contact on WhatsApp (or 'wac <name>')",
+            "  wa msg <name>   : Message contact on WhatsApp (or 'wam <name> [text]')",
             "  chrome [url]    : Open URL in Chrome (e.g. 'chrome open facebook.com')",
             "",
             "Networking & Internet:",
@@ -1238,36 +1682,42 @@ class TerminalCommandHandler(
             val isGranted = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
             val appsCount = prefs.terminalNotificationApps.size
             val appsStr = if (appsCount == 0) "All Apps" else "$appsCount selected apps"
+            val repliableCount = history.count { it.canReply }
 
             callbacks.onAddLog(TerminalLogItem("── Terminal Notifications ───────────", TerminalItemType.BANNER))
             callbacks.onAddLog(TerminalLogItem("Status:      ${if (isEnabled) "Enabled (Active)" else "Disabled"}", TerminalItemType.OUTPUT))
             callbacks.onAddLog(TerminalLogItem("Permission:  ${if (isGranted) "Granted" else "Missing (tap Settings to enable)"}", if (isGranted) TerminalItemType.OUTPUT else TerminalItemType.ERROR))
             callbacks.onAddLog(TerminalLogItem("Filter:      $appsStr", TerminalItemType.OUTPUT))
-            callbacks.onAddLog(TerminalLogItem("Intercepted: ${history.size} recent notifications", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("Intercepted: ${history.size} notifications ($repliableCount repliable)", TerminalItemType.OUTPUT))
 
             if (history.isNotEmpty()) {
                 callbacks.onAddLog(TerminalLogItem("Recent Feed:", TerminalItemType.BANNER))
-                val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
                 val recentFive = history.takeLast(5)
                 for (rec in recentFive) {
-                    val tStr = timeFormat.format(Date(rec.time))
-                    val body = if (rec.title.isNotBlank()) "${rec.title}: ${rec.text}" else rec.text
-                    callbacks.onAddLog(TerminalLogItem("[$tStr 🔔 ${rec.appLabel}] $body", TerminalItemType.SUCCESS))
+                    callbacks.onAddLog(formatNotificationItem(rec.id, rec.time, rec.appLabel, rec.packageName, rec.title, rec.text, rec.canReply))
                 }
             }
 
             callbacks.onAddLog(TerminalLogItem("Commands:", TerminalItemType.OUTPUT))
-            callbacks.onAddLog(TerminalLogItem("  notif on       : Enable terminal notifications", TerminalItemType.OUTPUT))
-            callbacks.onAddLog(TerminalLogItem("  notif off      : Disable terminal notifications", TerminalItemType.OUTPUT))
-            callbacks.onAddLog(TerminalLogItem("  notif history  : Show all captured notifications", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("  r <message>    : Quick reply to latest incoming message", TerminalItemType.SUCCESS))
+            callbacks.onAddLog(TerminalLogItem("  r <id> <msg>   : Reply to notification by #ID", TerminalItemType.SUCCESS))
+            callbacks.onAddLog(TerminalLogItem("  notif replies  : Show all repliable messages", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("  notif on / off : Toggle notifications", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("  notif history  : Show notification history with #IDs", TerminalItemType.OUTPUT))
             callbacks.onAddLog(TerminalLogItem("  notif apps     : List allowed notification apps", TerminalItemType.OUTPUT))
-            callbacks.onAddLog(TerminalLogItem("  notif test     : Send a test notification", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("  notif test     : Send a test repliable notification", TerminalItemType.OUTPUT))
             callbacks.onAddLog(TerminalLogItem("  notif settings : Open Android Notification Access", TerminalItemType.OUTPUT))
             callbacks.onAddLog(TerminalLogItem("─────────────────────────────────────", TerminalItemType.BANNER))
             return
         }
 
         when (args[0].lowercase()) {
+            "reply", "r" -> {
+                handleReplyCommand(args.drop(1))
+            }
+            "replies", "repliable" -> {
+                showRepliableNotifications()
+            }
             "on", "enable" -> {
                 prefs.terminalNotificationsEnabled = true
                 val isGranted = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
@@ -1290,7 +1740,7 @@ class TerminalCommandHandler(
                 } else {
                     callbacks.onAddLog(TerminalLogItem("── Notification History (${history.size}) ───────────", TerminalItemType.BANNER))
                     for (rec in history) {
-                        callbacks.onAddLog(formatNotificationItem(rec.time, rec.appLabel, rec.packageName, rec.title, rec.text))
+                        callbacks.onAddLog(formatNotificationItem(rec.id, rec.time, rec.appLabel, rec.packageName, rec.title, rec.text, rec.canReply))
                     }
                     callbacks.onAddLog(TerminalLogItem("─────────────────────────────────────", TerminalItemType.BANNER))
                 }
@@ -1324,38 +1774,141 @@ class TerminalCommandHandler(
             }
             "test" -> {
                 val now = System.currentTimeMillis()
+                // 1. Non-repliable notification (e.g. YouTube video notification)
+                val nonRepliableRecord = TerminalNotificationListenerService.NotificationRecord(
+                    id = 0,
+                    key = "app.olauncher.test:yt",
+                    appLabel = "YouTube",
+                    packageName = "com.google.android.youtube",
+                    title = "Cyberpunk Studio",
+                    text = "Retro Synthwave Beats - Live 24/7",
+                    time = now - 60_000,
+                    canReply = false
+                )
+                // 2. Repliable notification (e.g. WhatsApp message)
+                val testId = TerminalNotificationListenerService.getNextNotificationId()
+                val repliableRecord = TerminalNotificationListenerService.NotificationRecord(
+                    id = testId,
+                    key = "app.olauncher.test:$testId",
+                    appLabel = "WhatsApp",
+                    packageName = "app.olauncher.test",
+                    title = "Naim",
+                    text = "Hey baby! Notification quick reply is now live!",
+                    time = now,
+                    canReply = true
+                )
+                synchronized(TerminalNotificationListenerService.recentHistory) {
+                    TerminalNotificationListenerService.recentHistory.add(nonRepliableRecord)
+                    TerminalNotificationListenerService.recentHistory.add(repliableRecord)
+                }
+                // Print both to show contrast: YouTube has no reply option, WhatsApp has reply option
                 callbacks.onAddLog(
                     formatNotificationItem(
-                        now,
-                        "WhatsApp",
+                        nonRepliableRecord.id,
+                        nonRepliableRecord.time,
+                        nonRepliableRecord.appLabel,
+                        nonRepliableRecord.packageName,
+                        nonRepliableRecord.title,
+                        nonRepliableRecord.text,
+                        false
+                    )
+                )
+                callbacks.onAddLog(
+                    formatNotificationItem(
+                        repliableRecord.id,
+                        repliableRecord.time,
+                        repliableRecord.appLabel,
                         "com.whatsapp",
-                        "Naim",
-                        "Hey baby! Terminal notifications now have vibrant color effects!"
+                        repliableRecord.title,
+                        repliableRecord.text,
+                        true
                     )
                 )
-                callbacks.onAddLog(
-                    formatNotificationItem(
-                        now - 120_000,
-                        "YouTube",
-                        "com.google.android.youtube",
-                        "Cyberpunk Studio",
-                        "Retro Synthwave Beats - Live 24/7"
-                    )
-                )
-                callbacks.onAddLog(
-                    formatNotificationItem(
-                        now - 300_000,
-                        "Messages",
-                        "com.google.android.apps.messaging",
-                        "Google",
-                        "Your verification code is 482910"
-                    )
-                )
+                callbacks.onAddLog(TerminalLogItem("💡 Test notifications created! Notice YouTube has NO reply option, while WhatsApp has reply option. Type 'r Got it!' to test.", TerminalItemType.SUCCESS))
             }
             else -> {
-                callbacks.onAddLog(TerminalLogItem("Usage: notif [on|off|history|clear|apps|test|settings]", TerminalItemType.ERROR))
+                callbacks.onAddLog(TerminalLogItem("Usage: notif [on|off|history|replies|clear|apps|test|settings]", TerminalItemType.ERROR))
             }
         }
+    }
+
+    private fun handleReplyCommand(args: List<String>) {
+        if (args.isEmpty()) {
+            val latest = TerminalNotificationListenerService.getLatestRepliableRecord()
+            callbacks.onAddLog(TerminalLogItem("── Quick Reply ──────────────────────", TerminalItemType.BANNER))
+            if (latest != null) {
+                val sender = if (latest.title.isNotBlank()) latest.title else latest.appLabel
+                callbacks.onAddLog(TerminalLogItem("Latest Message:", TerminalItemType.SUCCESS))
+                callbacks.onAddLog(TerminalLogItem("  #${latest.id} [${latest.appLabel}] $sender: \"${latest.text}\"", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("Usage:", TerminalItemType.BANNER))
+                callbacks.onAddLog(TerminalLogItem("  r <message>         : Reply directly to $sender", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  r <id> <message>    : Reply to notification by #ID", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  reply <message>     : Same as 'r <message>'", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("Example: r On my way!", TerminalItemType.SUCCESS))
+            } else {
+                callbacks.onAddLog(TerminalLogItem("No repliable notifications found in recent history.", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("When a message arrives (WhatsApp, Telegram, SMS, etc.),", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("type 'r <message>' or 'reply <message>' to reply instantly.", TerminalItemType.OUTPUT))
+            }
+            callbacks.onAddLog(TerminalLogItem("─────────────────────────────────────", TerminalItemType.BANNER))
+            return
+        }
+
+        val firstArg = args[0]
+        val targetId = firstArg.toIntOrNull()
+
+        val (idToReply, messageText) = if (targetId != null) {
+            if (args.size == 1) {
+                // User just gave an ID with no message, e.g. "reply 1"
+                val record = TerminalNotificationListenerService.getRecordById(targetId)
+                if (record != null) {
+                    val sender = if (record.title.isNotBlank()) record.title else record.appLabel
+                    callbacks.onAddLog(TerminalLogItem("── Replying to #${record.id} [${record.appLabel}] ──", TerminalItemType.BANNER))
+                    callbacks.onAddLog(TerminalLogItem("$sender: \"${record.text}\"", TerminalItemType.OUTPUT))
+                    callbacks.onAddLog(TerminalLogItem("Type: r ${record.id} <your reply message>", TerminalItemType.SUCCESS))
+                    callbacks.onAddLog(TerminalLogItem("─────────────────────────────────────", TerminalItemType.BANNER))
+                } else {
+                    callbacks.onAddLog(TerminalLogItem("Notification #$targetId not found. Type 'notif history' to check active IDs.", TerminalItemType.ERROR))
+                }
+                return
+            }
+            Pair(targetId, args.drop(1).joinToString(" "))
+        } else {
+            // First arg is part of the message, reply to the latest repliable notification
+            Pair(null, args.joinToString(" "))
+        }
+
+        if (messageText.isBlank()) {
+            callbacks.onAddLog(TerminalLogItem("Usage: r <message> or r <id> <message>", TerminalItemType.ERROR))
+            return
+        }
+
+        callbacks.onAddLog(TerminalLogItem("Sending reply...", TerminalItemType.OUTPUT))
+
+        when (val result = TerminalNotificationListenerService.sendReply(context, idToReply, messageText)) {
+            is TerminalNotificationListenerService.ReplyResult.Success -> {
+                val target = result.record
+                val recipient = if (target.title.isNotBlank()) "${target.appLabel} (${target.title})" else target.appLabel
+                callbacks.onAddLog(TerminalLogItem("✓ Sent reply to $recipient: \"${result.message}\"", TerminalItemType.SUCCESS))
+            }
+            is TerminalNotificationListenerService.ReplyResult.Failure -> {
+                callbacks.onAddLog(TerminalLogItem("✗ ${result.error}", TerminalItemType.ERROR))
+            }
+        }
+    }
+
+    private fun showRepliableNotifications() {
+        val repliable = TerminalNotificationListenerService.getAllRepliableRecords()
+        if (repliable.isEmpty()) {
+            callbacks.onAddLog(TerminalLogItem("No repliable notifications found in history.", TerminalItemType.OUTPUT))
+            return
+        }
+        callbacks.onAddLog(TerminalLogItem("── Repliable Notifications (${repliable.size}) ──", TerminalItemType.BANNER))
+        for (rec in repliable) {
+            callbacks.onAddLog(formatNotificationItem(rec.id, rec.time, rec.appLabel, rec.packageName, rec.title, rec.text, true))
+        }
+        callbacks.onAddLog(TerminalLogItem("Use 'r <id> <message>' to reply.", TerminalItemType.SUCCESS))
+        callbacks.onAddLog(TerminalLogItem("─────────────────────────────────────", TerminalItemType.BANNER))
     }
 
     private fun openNotificationListenerSettings() {
@@ -1651,9 +2204,9 @@ class TerminalCommandHandler(
         val list = mutableListOf<TerminalSuggestion>()
 
         val commands = listOf(
-            "help", "apps", "call", "whatsapp", "chrome",
+            "help", "apps", "call", "callb", "wa", "wac", "wam", "whatsapp", "chrome",
             "cd", "pwd", "ls", "open", "info", "uninstall",
-            "history", "pin", "unpin", "theme", "battery", "notif", "time", "date",
+            "history", "pin", "unpin", "theme", "battery", "notif", "reply", "r", "time", "date",
             "device", "alias", "search", "settings", "mode", "clear"
         )
 
@@ -1687,6 +2240,32 @@ class TerminalCommandHandler(
             list.add(TerminalSuggestion("clear", "clear", executeImmediately = true))
 
             return list
+        }
+
+        if (q == "r" || q == "reply" || q.startsWith("r ") || q.startsWith("reply ")) {
+            val repliables = TerminalNotificationListenerService.getAllRepliableRecords()
+            if (repliables.isNotEmpty()) {
+                val latest = repliables.last()
+                val targetName = if (latest.title.isNotBlank()) latest.title else latest.appLabel
+                list.add(
+                    TerminalSuggestion(
+                        displayText = "💬 Reply: $targetName (\"${latest.text.take(20)}\")",
+                        commandToFill = "r ",
+                        executeImmediately = false
+                    )
+                )
+                for (rec in repliables.takeLast(3).reversed()) {
+                    val name = if (rec.title.isNotBlank()) rec.title else rec.appLabel
+                    list.add(
+                        TerminalSuggestion(
+                            displayText = "#${rec.id} [${rec.appLabel}] $name",
+                            commandToFill = "r ${rec.id} ",
+                            executeImmediately = false
+                        )
+                    )
+                }
+                return list
+            }
         }
 
         if (q.startsWith("pin ") || q.startsWith("unpin ")) {
@@ -1726,30 +2305,198 @@ class TerminalCommandHandler(
             return list
         }
 
-        if (q.startsWith("whatsapp") || q.startsWith("wa ")) {
-            val isWa = q.startsWith("wa ")
-            val sub = if (isWa) q.removePrefix("wa ").trim() else q.removePrefix("whatsapp").trim()
-            val waPrefix = if (isWa) "wa" else "whatsapp"
-            val waSubCommands = listOf(
-                "call ", "message ", "msg "
-            )
-            for (sc in waSubCommands) {
-                if (sub.isEmpty() || sc.startsWith(sub)) {
+        if (q == "wac" || q == "wa call" || q == "whatsapp call" ||
+            q.startsWith("wac ") || q.startsWith("wa call ") || q.startsWith("whatsapp call ")
+        ) {
+            val prefix = when {
+                q.startsWith("whatsapp call ") -> "whatsapp call "
+                q.startsWith("wa call ") -> "wa call "
+                q.startsWith("wac ") -> "wac "
+                q == "wac" -> "wac "
+                q.startsWith("whatsapp") -> "whatsapp call "
+                else -> "wa call "
+            }
+            val target = q.removePrefix(prefix).trim()
+            val matched = filterContactsForSuggestions(target)
+            for (c in matched) {
+                list.add(
+                    TerminalSuggestion(
+                        displayText = "🟢 WA Call: ${c.name} (${c.number})",
+                        commandToFill = "$prefix${c.name}",
+                        executeImmediately = true
+                    )
+                )
+            }
+            return list
+        }
+
+        if (q == "wam" || q == "wa msg" || q == "wa message" || q == "whatsapp msg" || q == "whatsapp message" ||
+            q.startsWith("wam ") || q.startsWith("wa msg ") || q.startsWith("wa message ") ||
+            q.startsWith("whatsapp msg ") || q.startsWith("whatsapp message ")
+        ) {
+            val prefix = when {
+                q.startsWith("whatsapp message ") -> "whatsapp message "
+                q.startsWith("whatsapp msg ") -> "whatsapp msg "
+                q.startsWith("wa message ") -> "wa message "
+                q.startsWith("wa msg ") -> "wa msg "
+                q.startsWith("wam ") -> "wam "
+                q == "wam" -> "wam "
+                q.contains("message") -> if (q.startsWith("whatsapp")) "whatsapp message " else "wa message "
+                else -> if (q.startsWith("whatsapp")) "whatsapp msg " else "wa msg "
+            }
+            val target = q.removePrefix(prefix).trim()
+            if (!target.contains(" ")) {
+                val matched = filterContactsForSuggestions(target)
+                for (c in matched) {
                     list.add(
                         TerminalSuggestion(
-                            displayText = "$waPrefix $sc",
-                            commandToFill = "$waPrefix $sc",
+                            displayText = "🟢 WA Msg: ${c.name} (${c.number})",
+                            commandToFill = "$prefix${c.name} ",
                             executeImmediately = false
                         )
                     )
                 }
             }
-            // Also suggest contacts or pinned if available
             return list
         }
 
-        if (q.startsWith("call ") || q.startsWith("dial ")) {
-            // Suggest phone dialer or popular numbers
+        if (q == "wa" || q == "whatsapp" || q.startsWith("wa ") || q.startsWith("whatsapp ")) {
+            val prefix = if (q.startsWith("whatsapp")) "whatsapp " else "wa "
+            val sub = q.removePrefix(prefix).trim()
+
+            if (sub.isEmpty()) {
+                list.add(TerminalSuggestion("🟢 ${prefix}call ", "${prefix}call ", executeImmediately = false))
+                list.add(TerminalSuggestion("🟢 ${prefix}msg ", "${prefix}msg ", executeImmediately = false))
+
+                val topContacts = filterContactsForSuggestions("", 4)
+                for (c in topContacts) {
+                    list.add(
+                        TerminalSuggestion(
+                            displayText = "🟢 WA Call: ${c.name} (${c.number})",
+                            commandToFill = "${prefix}call ${c.name}",
+                            executeImmediately = true
+                        )
+                    )
+                    list.add(
+                        TerminalSuggestion(
+                            displayText = "🟢 WA Msg: ${c.name} (${c.number})",
+                            commandToFill = "${prefix}msg ${c.name} ",
+                            executeImmediately = false
+                        )
+                    )
+                }
+            } else {
+                if ("call".startsWith(sub)) {
+                    list.add(TerminalSuggestion("🟢 ${prefix}call ", "${prefix}call ", executeImmediately = false))
+                }
+                if ("msg".startsWith(sub) || "message".startsWith(sub)) {
+                    list.add(TerminalSuggestion("🟢 ${prefix}msg ", "${prefix}msg ", executeImmediately = false))
+                }
+
+                val matched = filterContactsForSuggestions(sub, 5)
+                for (c in matched) {
+                    list.add(
+                        TerminalSuggestion(
+                            displayText = "🟢 WA Call: ${c.name} (${c.number})",
+                            commandToFill = "${prefix}call ${c.name}",
+                            executeImmediately = true
+                        )
+                    )
+                    list.add(
+                        TerminalSuggestion(
+                            displayText = "🟢 WA Msg: ${c.name} (${c.number})",
+                            commandToFill = "${prefix}msg ${c.name} ",
+                            executeImmediately = false
+                        )
+                    )
+                }
+            }
+            return list
+        }
+
+        if (q == "callb" || q == "dialb" || q.startsWith("callb ") || q.startsWith("dialb ")) {
+            val prefix = if (q.startsWith("dialb")) "dialb " else "callb "
+            val target = when {
+                q.startsWith("callb ") -> q.removePrefix("callb ").trim()
+                q.startsWith("dialb ") -> q.removePrefix("dialb ").trim()
+                else -> ""
+            }
+
+            val hasContactPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+            if (!hasContactPerm) {
+                list.add(
+                    TerminalSuggestion(
+                        displayText = "📞 Grant Contacts Permission",
+                        commandToFill = prefix,
+                        executeImmediately = false
+                    )
+                )
+                return list
+            }
+
+            val matched = filterContactsForSuggestions(target)
+            for (c in matched) {
+                list.add(
+                    TerminalSuggestion(
+                        displayText = "✨ Brilliant: ${c.name} (${c.number})",
+                        commandToFill = "$prefix${c.name}",
+                        executeImmediately = true
+                    )
+                )
+            }
+            val targetDigits = target.replace("[^0-9+]".toRegex(), "")
+            if (targetDigits.isNotEmpty() && matched.none { it.normalizedNumber == targetDigits }) {
+                list.add(
+                    TerminalSuggestion(
+                        displayText = "✨ Brilliant: Dial $target",
+                        commandToFill = "$prefix$target",
+                        executeImmediately = true
+                    )
+                )
+            }
+            return list
+        }
+
+        if (q == "call" || q == "dial" || q.startsWith("call ") || q.startsWith("dial ")) {
+            val prefix = if (q.startsWith("dial")) "dial " else "call "
+            val target = when {
+                q.startsWith("call ") -> q.removePrefix("call ").trim()
+                q.startsWith("dial ") -> q.removePrefix("dial ").trim()
+                else -> ""
+            }
+
+            val hasContactPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+            if (!hasContactPerm) {
+                list.add(
+                    TerminalSuggestion(
+                        displayText = "📞 Grant Contacts Permission",
+                        commandToFill = prefix,
+                        executeImmediately = false
+                    )
+                )
+                return list
+            }
+
+            val matched = filterContactsForSuggestions(target)
+            for (c in matched) {
+                list.add(
+                    TerminalSuggestion(
+                        displayText = "📞 ${c.name} (${c.number})",
+                        commandToFill = "$prefix${c.name}",
+                        executeImmediately = true
+                    )
+                )
+            }
+            val targetDigits = target.replace("[^0-9+]".toRegex(), "")
+            if (targetDigits.isNotEmpty() && matched.none { it.normalizedNumber == targetDigits }) {
+                list.add(
+                    TerminalSuggestion(
+                        displayText = "📞 Dial $target",
+                        commandToFill = "$prefix$target",
+                        executeImmediately = true
+                    )
+                )
+            }
             return list
         }
 

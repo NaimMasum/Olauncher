@@ -1,38 +1,180 @@
 package app.olauncher.service
 
 import android.app.Notification
+import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import app.olauncher.data.Prefs
-
 import android.util.Log
 
 class TerminalNotificationListenerService : NotificationListenerService() {
 
+    sealed class ReplyResult {
+        data class Success(val record: NotificationRecord, val message: String) : ReplyResult()
+        data class Failure(val error: String) : ReplyResult()
+    }
+
     data class NotificationRecord(
+        val id: Int,
+        val key: String,
         val appLabel: String,
         val packageName: String,
         val title: String,
         val text: String,
-        val time: Long
+        val time: Long,
+        val canReply: Boolean = false,
+        val replyAction: Notification.Action? = null,
+        val remoteInput: RemoteInput? = null
     )
 
     companion object {
         const val TAG = "TerminalNotif"
         const val ACTION_TERMINAL_NOTIFICATION = "app.olauncher.TERMINAL_NOTIFICATION"
+        const val EXTRA_ID = "extra_id"
         const val EXTRA_APP_LABEL = "extra_app_label"
         const val EXTRA_PACKAGE_NAME = "extra_package_name"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_TEXT = "extra_text"
         const val EXTRA_POST_TIME = "extra_post_time"
+        const val EXTRA_CAN_REPLY = "extra_can_reply"
+        const val EXTRA_KEY = "extra_key"
 
-        var liveNotificationCallback: ((appLabel: String, packageName: String, title: String, text: String, time: Long) -> Unit)? = null
+        var instance: TerminalNotificationListenerService? = null
+        var liveNotificationCallback: ((record: NotificationRecord) -> Unit)? = null
         val recentHistory = mutableListOf<NotificationRecord>()
+        private var notificationIdCounter = 0
+
+        fun getNextNotificationId(): Int {
+            synchronized(recentHistory) {
+                return ++notificationIdCounter
+            }
+        }
+
+        fun getLatestRepliableRecord(): NotificationRecord? {
+            synchronized(recentHistory) {
+                return recentHistory.lastOrNull { it.canReply }
+            }
+        }
+
+        fun getRecordById(id: Int): NotificationRecord? {
+            synchronized(recentHistory) {
+                return recentHistory.firstOrNull { it.id == id }
+            }
+        }
+
+        fun getAllRepliableRecords(): List<NotificationRecord> {
+            synchronized(recentHistory) {
+                return recentHistory.filter { it.canReply }
+            }
+        }
+
+        fun extractReplyAction(notification: Notification): Pair<Notification.Action, RemoteInput>? {
+            val actions = notification.actions ?: return null
+
+            // 1. Semantic action SEMANTIC_ACTION_REPLY with free-form text input (Android 9+)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                for (action in actions) {
+                    if (action.semanticAction == Notification.Action.SEMANTIC_ACTION_REPLY) {
+                        val freeFormInput = action.remoteInputs?.firstOrNull { it.allowFreeFormInput }
+                        if (freeFormInput != null) {
+                            return Pair(action, freeFormInput)
+                        }
+                    }
+                }
+            }
+
+            // 2. Direct free-form RemoteInput (WhatsApp, Telegram, Signal, Messages, Discord, Slack)
+            for (action in actions) {
+                val remoteInputs = action.remoteInputs ?: continue
+                for (remoteInput in remoteInputs) {
+                    if (remoteInput.allowFreeFormInput) {
+                        return Pair(action, remoteInput)
+                    }
+                }
+            }
+
+            return null
+        }
+
+        fun sendReply(context: Context, id: Int?, message: String): ReplyResult {
+            val cleanMsg = message.trim()
+            if (cleanMsg.isEmpty()) {
+                return ReplyResult.Failure("Reply message cannot be empty.")
+            }
+
+            val record = synchronized(recentHistory) {
+                if (id != null) {
+                    recentHistory.firstOrNull { it.id == id }
+                } else {
+                    recentHistory.lastOrNull { it.canReply }
+                }
+            }
+
+            if (record == null) {
+                return if (id != null) {
+                    ReplyResult.Failure("Notification #$id not found in recent history. Type 'notif history' to view active notifications.")
+                } else {
+                    ReplyResult.Failure("No repliable notifications found in recent history.")
+                }
+            }
+
+            if (!record.canReply) {
+                return ReplyResult.Failure("Notification #${record.id} (${record.appLabel}) does not support inline quick replies.")
+            }
+
+            // Simulated test notification reply
+            if (record.packageName == "app.olauncher.test") {
+                return ReplyResult.Success(record, cleanMsg)
+            }
+
+            // Attempt to locate live action from active notifications
+            var actionToUse = record.replyAction
+            var remoteInputToUse = record.remoteInput
+
+            val activeService = instance
+            if (activeService != null) {
+                try {
+                    val activeNotifications = activeService.activeNotifications
+                    val matchSbn = activeNotifications?.firstOrNull { it.key == record.key }
+                        ?: activeNotifications?.firstOrNull { it.packageName == record.packageName }
+
+                    if (matchSbn != null) {
+                        val extracted = extractReplyAction(matchSbn.notification)
+                        if (extracted != null) {
+                            actionToUse = extracted.first
+                            remoteInputToUse = extracted.second
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to query activeNotifications: ${e.message}")
+                }
+            }
+
+            if (actionToUse == null || remoteInputToUse == null) {
+                return ReplyResult.Failure("Quick reply action is no longer active for #${record.id} (${record.appLabel}).")
+            }
+
+            return try {
+                val fillInIntent = Intent()
+                val bundle = Bundle()
+                bundle.putCharSequence(remoteInputToUse.resultKey, cleanMsg)
+                RemoteInput.addResultsToIntent(arrayOf(remoteInputToUse), fillInIntent, bundle)
+                fillInIntent.putExtra(remoteInputToUse.resultKey, cleanMsg)
+
+                actionToUse.actionIntent.send(context, 0, fillInIntent)
+                Log.i(TAG, "Reply sent successfully to ${record.appLabel} (${record.packageName}) for #${record.id}: '$cleanMsg'")
+                ReplyResult.Success(record, cleanMsg)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed sending reply intent to ${record.appLabel}: ${e.message}", e)
+                ReplyResult.Failure("Failed to send reply to ${record.appLabel}: ${e.localizedMessage ?: e.message}")
+            }
+        }
 
         fun ensureServiceBound(context: Context) {
             val component = ComponentName(context, TerminalNotificationListenerService::class.java)
@@ -130,9 +272,26 @@ class TerminalNotificationListenerService : NotificationListenerService() {
 
         val postTime = if (sbn.postTime > 0) sbn.postTime else now
 
-        Log.i(TAG, "Intercepted notification: [$appLabel ($packageName)] '$title': '$text'")
+        val replyPair = extractReplyAction(notification)
+        val canReply = replyPair != null
+        val id = if (canReply) getNextNotificationId() else 0
+        val sbnKey = sbn.key ?: "$packageName:${if (id > 0) id else postTime}"
 
-        val record = NotificationRecord(appLabel, packageName, title, text, postTime)
+        Log.i(TAG, "Intercepted notification ${if (id > 0) "#$id" else ""}: [$appLabel ($packageName)] '$title': '$text' (canReply=$canReply)")
+
+        val record = NotificationRecord(
+            id = id,
+            key = sbnKey,
+            appLabel = appLabel,
+            packageName = packageName,
+            title = title,
+            text = text,
+            time = postTime,
+            canReply = canReply,
+            replyAction = replyPair?.first,
+            remoteInput = replyPair?.second
+        )
+
         synchronized(recentHistory) {
             recentHistory.add(record)
             if (recentHistory.size > 50) {
@@ -144,16 +303,19 @@ class TerminalNotificationListenerService : NotificationListenerService() {
         val callback = liveNotificationCallback
         if (callback != null) {
             Log.d(TAG, "Dispatching to live callback in HomeFragment")
-            callback.invoke(appLabel, packageName, title, text, postTime)
+            callback.invoke(record)
         } else {
             Log.d(TAG, "Launcher not foregrounded; dispatching ACTION_TERMINAL_NOTIFICATION broadcast")
             val intent = Intent(ACTION_TERMINAL_NOTIFICATION).apply {
                 setPackage(applicationContext.packageName)
+                putExtra(EXTRA_ID, id)
+                putExtra(EXTRA_KEY, sbnKey)
                 putExtra(EXTRA_APP_LABEL, appLabel)
                 putExtra(EXTRA_PACKAGE_NAME, packageName)
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_TEXT, text)
                 putExtra(EXTRA_POST_TIME, postTime)
+                putExtra(EXTRA_CAN_REPLY, canReply)
             }
             sendBroadcast(intent)
         }
@@ -161,11 +323,13 @@ class TerminalNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        instance = this
         Log.i(TAG, "onListenerConnected: TerminalNotificationListenerService is successfully BOUND and LISTENING")
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        if (instance == this) instance = null
         Log.w(TAG, "onListenerDisconnected: TerminalNotificationListenerService was disconnected. Attempting rebind...")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             try {
@@ -174,6 +338,11 @@ class TerminalNotificationListenerService : NotificationListenerService() {
                 Log.e(TAG, "requestRebind on disconnected failed: ${e.message}")
             }
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (instance == this) instance = null
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {

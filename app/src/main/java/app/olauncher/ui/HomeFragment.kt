@@ -1,5 +1,6 @@
 package app.olauncher.ui
 
+import android.Manifest
 import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -94,12 +95,25 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                     }
                 }
                 TerminalNotificationListenerService.ACTION_TERMINAL_NOTIFICATION -> {
+                    val id = intent.getIntExtra(TerminalNotificationListenerService.EXTRA_ID, 0)
+                    val key = intent.getStringExtra(TerminalNotificationListenerService.EXTRA_KEY) ?: ""
                     val appLabel = intent.getStringExtra(TerminalNotificationListenerService.EXTRA_APP_LABEL) ?: ""
                     val packageName = intent.getStringExtra(TerminalNotificationListenerService.EXTRA_PACKAGE_NAME) ?: ""
                     val title = intent.getStringExtra(TerminalNotificationListenerService.EXTRA_TITLE) ?: ""
                     val text = intent.getStringExtra(TerminalNotificationListenerService.EXTRA_TEXT) ?: ""
                     val time = intent.getLongExtra(TerminalNotificationListenerService.EXTRA_POST_TIME, System.currentTimeMillis())
-                    handleIncomingTerminalNotification(appLabel, packageName, title, text, time)
+                    val canReply = intent.getBooleanExtra(TerminalNotificationListenerService.EXTRA_CAN_REPLY, false)
+                    val record = TerminalNotificationListenerService.NotificationRecord(
+                        id = id,
+                        key = key,
+                        appLabel = appLabel,
+                        packageName = packageName,
+                        title = title,
+                        text = text,
+                        time = time,
+                        canReply = canReply
+                    )
+                    handleIncomingTerminalNotification(record)
                 }
             }
         }
@@ -120,9 +134,9 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             ViewModelProvider(this)[MainViewModel::class.java]
         } ?: throw Exception("Invalid Activity")
 
-        TerminalNotificationListenerService.liveNotificationCallback = { appLabel, packageName, title, text, time ->
+        TerminalNotificationListenerService.liveNotificationCallback = { record ->
             activity?.runOnUiThread {
-                handleIncomingTerminalNotification(appLabel, packageName, title, text, time)
+                handleIncomingTerminalNotification(record)
             }
         }
 
@@ -833,6 +847,11 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             },
             onItemClicked = { text ->
                 binding.etTerminalInput.append(text)
+            },
+            onNotificationReplyRequested = { notifId ->
+                binding.etTerminalInput.setText("r $notifId ")
+                binding.etTerminalInput.setSelection(binding.etTerminalInput.text?.length ?: 0)
+                binding.etTerminalInput.requestFocus()
             }
         )
         binding.rvTerminalLog.layoutManager = LinearLayoutManager(requireContext()).apply {
@@ -845,6 +864,11 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             onSuggestionClicked = { suggestion ->
                 if (suggestion.isAction) {
                     showPinAppDialog()
+                } else if (suggestion.displayText.contains("Contacts Permission")) {
+                    requestPermissions(
+                        arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE),
+                        1002
+                    )
                 } else if (suggestion.executeImmediately) {
                     terminalCommandHandler?.execute(suggestion.commandToFill)
                     binding.etTerminalInput.setText("")
@@ -926,6 +950,12 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                         } else {
                             binding.tvTerminalPrompt.text = terminalCommandHandler?.getPromptText() ?: "naim@android:$ "
                         }
+                    }
+                }
+
+                override fun onRequestPermissions(permissions: Array<String>) {
+                    requireActivity().runOnUiThread {
+                        requestPermissions(permissions, 1002)
                     }
                 }
             }
@@ -1102,15 +1132,9 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         }
     }
 
-    private fun handleIncomingTerminalNotification(
-        appLabel: String,
-        packageName: String,
-        title: String,
-        text: String,
-        time: Long
-    ) {
+    private fun handleIncomingTerminalNotification(record: TerminalNotificationListenerService.NotificationRecord) {
         if (!prefs.terminalNotificationsEnabled) return
-        val rawKey = "$packageName:$title:$text"
+        val rawKey = "${record.packageName}:${record.title}:${record.text}"
         val now = System.currentTimeMillis()
         if (rawKey == lastLoggedNotificationMsg && (now - lastLoggedNotificationTime) < 5_000L) {
             return
@@ -1118,7 +1142,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         lastLoggedNotificationMsg = rawKey
         lastLoggedNotificationTime = now
 
-        terminalCommandHandler?.addNotification(appLabel, packageName, title, text, time)
+        terminalCommandHandler?.addNotification(record)
     }
 
     private fun refreshSuggestions() {
@@ -1160,6 +1184,13 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.etTerminalInput.setTextColor(theme.textColor)
         binding.etTerminalInput.setHintTextColor(theme.secondaryColor)
         binding.btnToggleKeyboard.setTextColor(theme.accentColor)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1002) {
+            refreshSuggestions()
+        }
     }
 
     override fun onDestroyView() {

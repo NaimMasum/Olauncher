@@ -9,7 +9,8 @@ import app.olauncher.databinding.ItemTerminalLogBinding
 class TerminalLogAdapter(
     private var theme: TerminalTheme,
     private val onAppClicked: (AppModel.App) -> Unit,
-    private val onItemClicked: (CharSequence) -> Unit
+    private val onItemClicked: (CharSequence) -> Unit,
+    private val onNotificationReplyRequested: ((Int) -> Unit)? = null
 ) : RecyclerView.Adapter<TerminalLogAdapter.ViewHolder>() {
 
     private val items = ArrayList<TerminalLogItem>()
@@ -72,6 +73,15 @@ class TerminalLogAdapter(
                     onAppClicked(item.appModel)
                 } else {
                     onItemClicked(item.text)
+                }
+            }
+
+            binding.root.setOnLongClickListener {
+                if (item.type == TerminalItemType.NOTIFICATION && item.canReply && item.notificationId != null) {
+                    onNotificationReplyRequested?.invoke(item.notificationId)
+                    true
+                } else {
+                    false
                 }
             }
         }
