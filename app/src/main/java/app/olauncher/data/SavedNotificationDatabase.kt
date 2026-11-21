@@ -34,7 +34,7 @@ data class SavedNotification(
     }
 }
 
-class SavedNotificationDatabase private constructor(context: Context) :
+class SavedNotificationDatabase private constructor(private val context: Context) :
     SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION) {
 
     companion object {
@@ -116,10 +116,30 @@ class SavedNotificationDatabase private constructor(context: Context) :
                 put(COL_TIMESTAMP, now)
                 put(COL_CAN_REPLY, if (record.canReply) 1 else 0)
             }
-            db.insert(TABLE_NAME, null, values)
+            val insertId = db.insert(TABLE_NAME, null, values)
+            if (insertId > 0) {
+                appendToFileLog(record, now)
+            }
+            insertId
         } catch (e: Exception) {
             Log.e(TAG, "Error saving notification: ${e.message}", e)
             -1L
+        }
+    }
+
+    private fun appendToFileLog(record: TerminalNotificationListenerService.NotificationRecord, time: Long) {
+        try {
+            val home = File(context.filesDir, "home")
+            if (!home.exists()) home.mkdirs()
+            val logFile = File(home, "notifications.log")
+            val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+            val timeStr = sdf.format(Date(time))
+            val replyTag = if (record.canReply) " [REPLY]" else ""
+            val titlePart = if (record.title.isNotBlank()) "${record.title}: " else ""
+            val line = "[$timeStr] [${record.appLabel}]$replyTag $titlePart${record.text}\n"
+            logFile.appendText(line)
+        } catch (e: Exception) {
+            Log.w(TAG, "Error appending to file log: ${e.message}")
         }
     }
 
