@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import app.olauncher.data.Prefs
+import app.olauncher.data.SavedNotificationDatabase
 import android.util.Log
 
 class TerminalNotificationListenerService : NotificationListenerService() {
@@ -204,12 +205,6 @@ class TerminalNotificationListenerService : NotificationListenerService() {
         super.onNotificationPosted(sbn)
         if (sbn == null) return
 
-        val prefs = Prefs(applicationContext)
-        if (!prefs.terminalNotificationsEnabled) {
-            Log.d(TAG, "Ignoring notification: terminalNotificationsEnabled is false")
-            return
-        }
-
         val packageName = sbn.packageName ?: return
         if (packageName == applicationContext.packageName) return
 
@@ -224,13 +219,6 @@ class TerminalNotificationListenerService : NotificationListenerService() {
         // 2. Filter Android notification group summaries (e.g. "2 new messages" or account headers)
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) {
             Log.d(TAG, "Filtered group summary from $packageName")
-            return
-        }
-
-        // 3. Filter by selected apps if user configured an app allowlist
-        val allowedApps = prefs.terminalNotificationApps
-        if (allowedApps.isNotEmpty() && !allowedApps.contains(packageName)) {
-            Log.d(TAG, "Filtered unallowed app: $packageName (allowed: $allowedApps)")
             return
         }
 
@@ -250,7 +238,7 @@ class TerminalNotificationListenerService : NotificationListenerService() {
 
         val now = System.currentTimeMillis()
 
-        // 4. Robust content deduplication: clean up entries older than 3 minutes
+        // 3. Robust content deduplication: clean up entries older than 3 minutes
         recentNotifications.entries.removeIf { now - it.value > 180_000L }
 
         // Deduplicate notifications with identical package, title, and body within 60 seconds
@@ -277,8 +265,6 @@ class TerminalNotificationListenerService : NotificationListenerService() {
         val id = if (canReply) getNextNotificationId() else 0
         val sbnKey = sbn.key ?: "$packageName:${if (id > 0) id else postTime}"
 
-        Log.i(TAG, "Intercepted notification ${if (id > 0) "#$id" else ""}: [$appLabel ($packageName)] '$title': '$text' (canReply=$canReply)")
-
         val record = NotificationRecord(
             id = id,
             key = sbnKey,
@@ -292,6 +278,27 @@ class TerminalNotificationListenerService : NotificationListenerService() {
             remoteInput = replyPair?.second
         )
 
+        // 4. PERSIST ALL NOTIFICATIONS TO DATABASE (default enabled)
+        val prefs = Prefs(applicationContext)
+        if (prefs.saveAllNotifications) {
+            SavedNotificationDatabase.getInstance(applicationContext).save(record)
+        }
+
+        // 5. Check if terminal live feed is enabled
+        if (!prefs.terminalNotificationsEnabled) {
+            Log.d(TAG, "Saved notification to DB, but terminal live stream is disabled")
+            return
+        }
+
+        // 6. Filter by selected apps if user configured an app allowlist for live feed
+        val allowedApps = prefs.terminalNotificationApps
+        if (allowedApps.isNotEmpty() && !allowedApps.contains(packageName)) {
+            Log.d(TAG, "Filtered unallowed app for live feed: $packageName (allowed: $allowedApps)")
+            return
+        }
+
+        Log.i(TAG, "Intercepted notification ${if (id > 0) "#$id" else ""}: [$appLabel ($packageName)] '$title': '$text' (canReply=$canReply)")
+
         synchronized(recentHistory) {
             recentHistory.add(record)
             if (recentHistory.size > 50) {
@@ -299,7 +306,7 @@ class TerminalNotificationListenerService : NotificationListenerService() {
             }
         }
 
-        // 5. Send to live callback if launcher is active, OR send broadcast if in background (never both)
+        // 7. Send to live callback if launcher is active, OR send broadcast if in background (never both)
         val callback = liveNotificationCallback
         if (callback != null) {
             Log.d(TAG, "Dispatching to live callback in HomeFragment")

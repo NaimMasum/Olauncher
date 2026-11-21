@@ -69,6 +69,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import android.net.Uri
+import android.os.Environment
+import android.provider.Settings
 import android.provider.DocumentsContract
 import android.widget.EditText
 import android.widget.SeekBar
@@ -94,6 +96,11 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     private var isReceiverRegistered = false
     private var lastLoggedNotificationMsg: String? = null
     private var lastLoggedNotificationTime: Long = 0L
+
+    // Debounce handler for suggestion refresh — prevents blocking UI on every keystroke
+    private val suggestionDebounceHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val suggestionDebounceRunnable = Runnable { refreshSuggestionsAsync() }
+    private val suggestionExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private val selectMusicFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -147,6 +154,39 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
             }
             requestAudioPermissionLauncher.launch(perms)
+        }
+    }
+
+    private fun checkStoragePermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun requestStoragePermissionIfNeeded() {
+        if (!checkStoragePermission()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                        data = Uri.parse("package:${requireContext().packageName}")
+                    }
+                    startActivity(intent)
+                } catch (e: Exception) {
+                    val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                    startActivity(intent)
+                }
+            } else {
+                requestPermissions(
+                    arrayOf(
+                        Manifest.permission.READ_EXTERNAL_STORAGE,
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    ),
+                    1004
+                )
+            }
         }
     }
 
@@ -1024,6 +1064,12 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                     }
                 }
 
+                override fun onRequestStoragePermission() {
+                    requireActivity().runOnUiThread {
+                        requestStoragePermissionIfNeeded()
+                    }
+                }
+
                 override fun onOpenMusicPlayer() {
                     requireActivity().runOnUiThread {
                         requestAudioPermissionIfNeeded()
@@ -1039,6 +1085,10 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 }
             }
         )
+
+        // Warm up the contact cache in background immediately after terminal init
+        // so the first "wa" / "call" suggestion is instant instead of blocking main thread
+        terminalCommandHandler?.preloadContactsAsync()
 
         binding.etTerminalInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_NULL) {
@@ -1056,7 +1106,9 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.etTerminalInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                refreshSuggestions()
+                // Debounce: cancel any pending refresh and schedule a new one after 80ms
+                suggestionDebounceHandler.removeCallbacks(suggestionDebounceRunnable)
+                suggestionDebounceHandler.postDelayed(suggestionDebounceRunnable, 80L)
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -1233,11 +1285,28 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     private fun refreshSuggestions() {
+        // Immediate synchronous refresh — used for pinned-app updates and direct calls
         if (!isTerminalInitialized) return
         val query = binding.etTerminalInput.text?.toString() ?: ""
         val suggestions = terminalCommandHandler?.getSuggestions(query) ?: emptyList()
         terminalSuggestionAdapter?.setSuggestions(suggestions)
         binding.rvTerminalSuggestions.visibility = if (suggestions.isNotEmpty()) View.VISIBLE else View.GONE
+    }
+
+    private fun refreshSuggestionsAsync() {
+        // Async version — runs getSuggestions() off the main thread to avoid typing lag
+        if (!isTerminalInitialized) return
+        val query = binding.etTerminalInput.text?.toString() ?: ""
+        suggestionExecutor.execute {
+            val suggestions = terminalCommandHandler?.getSuggestions(query) ?: emptyList()
+            activity?.runOnUiThread {
+                if (isAdded) {
+                    terminalSuggestionAdapter?.setSuggestions(suggestions)
+                    binding.rvTerminalSuggestions.visibility =
+                        if (suggestions.isNotEmpty()) View.VISIBLE else View.GONE
+                }
+            }
+        }
     }
 
     private fun showPinAppDialog() {

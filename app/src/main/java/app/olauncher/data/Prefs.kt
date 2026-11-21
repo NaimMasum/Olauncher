@@ -53,6 +53,7 @@ class Prefs(context: Context) {
     private val TERMINAL_PINNED_APPS = "TERMINAL_PINNED_APPS"
     private val TERMINAL_NOTIFICATIONS_ENABLED = "TERMINAL_NOTIFICATIONS_ENABLED"
     private val TERMINAL_NOTIFICATION_APPS = "TERMINAL_NOTIFICATION_APPS"
+    private val TERMINAL_SAVE_ALL_NOTIFICATIONS = "TERMINAL_SAVE_ALL_NOTIFICATIONS"
     private val TERMINAL_MUSIC_FOLDER = "TERMINAL_MUSIC_FOLDER"
     private val TERMINAL_MUSIC_SHUFFLE = "TERMINAL_MUSIC_SHUFFLE"
     private val TERMINAL_MUSIC_LOOP = "TERMINAL_MUSIC_LOOP"
@@ -705,4 +706,8 @@ class Prefs(context: Context) {
     var terminalMusicBackend: String // "musicolet" or "standalone"
         get() = prefs.getString(TERMINAL_MUSIC_BACKEND, "musicolet") ?: "musicolet"
         set(value) = prefs.edit { putString(TERMINAL_MUSIC_BACKEND, value) }
+
+    var saveAllNotifications: Boolean
+        get() = prefs.getBoolean(TERMINAL_SAVE_ALL_NOTIFICATIONS, true)
+        set(value) = prefs.edit { putBoolean(TERMINAL_SAVE_ALL_NOTIFICATIONS, value) }
 }

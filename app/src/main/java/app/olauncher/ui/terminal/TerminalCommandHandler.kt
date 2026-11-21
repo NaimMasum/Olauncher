@@ -27,6 +27,8 @@ import app.olauncher.service.TerminalMusicManager
 import app.olauncher.BuildConfig
 import app.olauncher.data.AppModel
 import app.olauncher.data.Prefs
+import app.olauncher.data.SavedNotificationDatabase
+import app.olauncher.data.SavedNotification
 import app.olauncher.helper.openAppInfo
 import app.olauncher.helper.openSearch
 import app.olauncher.helper.openUrl
@@ -67,6 +69,7 @@ class TerminalCommandHandler(
         fun onPathChanged(displayPath: String)
         fun onRunningStateChanged(isRunning: Boolean)
         fun onRequestPermissions(permissions: Array<String>)
+        fun onRequestStoragePermission()
         fun onOpenMusicPlayer()
         fun onSelectMusicFolder()
     }
@@ -417,9 +420,17 @@ class TerminalCommandHandler(
         return tokens
     }
 
+    // Suggestion result cache — avoids recomputing for the same query
+    @Volatile private var lastSuggestionQuery: String? = null
+    @Volatile private var lastSuggestions: List<TerminalSuggestion> = emptyList()
+
     fun execute(rawInput: String) {
         val input = rawInput.trim()
         if (input.isEmpty()) return
+
+        // Invalidate suggestion cache on command execution
+        lastSuggestionQuery = null
+        lastSuggestions = emptyList()
 
         // Record command in history
         if (commandHistory.isEmpty() || commandHistory.last() != input) {
@@ -475,6 +486,7 @@ class TerminalCommandHandler(
             "unpin" -> handleUnpin(args)
             "battery" -> showBattery()
             "notif", "notifications" -> handleNotificationCommand(args)
+            "saved" -> handleNotificationCommand(listOf("saved") + args)
             "reply", "r" -> handleReplyCommand(args)
             "time", "date" -> showTimeAndDate()
             "device", "uname", "neofetch" -> showDeviceInfo()
@@ -645,6 +657,11 @@ class TerminalCommandHandler(
 
     private var cachedContacts: List<ContactEntry>? = null
     private var lastContactsLoadTime: Long = 0L
+
+    /** Call once after terminal init to warm up the contacts cache in the background. */
+    fun preloadContactsAsync() {
+        shellExecutor.execute { getContacts() }
+    }
 
     fun getContacts(): List<ContactEntry> {
         val now = System.currentTimeMillis()
@@ -1767,7 +1784,8 @@ class TerminalCommandHandler(
             "  theme [name]    : Switch theme (dracula, synthwave, tokyo, nord,",
             "                    gruvbox, solarized, cyberpunk, green, amber, red...)",
             "  battery         : Battery level, charging rate, wattage, voltage & time remaining",
-            "  notif [on|off]  : In-terminal notifications (apps, history, replies, test)",
+            "  notif [cmd]     : Notifications center & archive (saved, search, app, export, count, on/off, replies)",
+            "  saved [n]       : View saved notifications from database (or 'notif saved')",
             "  reply <message> : Quick reply to latest incoming message (or 'r <msg>')",
             "  reply <id> <msg>: Reply to specific notification by #ID (or 'r <id> <msg>')",
             "  device, uname   : Device hardware info & RAM",
@@ -2015,6 +2033,8 @@ class TerminalCommandHandler(
         val history = synchronized(TerminalNotificationListenerService.recentHistory) {
             TerminalNotificationListenerService.recentHistory.toList()
         }
+        val notifDb = SavedNotificationDatabase.getInstance(context)
+        val savedCount = notifDb.getCount()
 
         if (args.isEmpty()) {
             val isEnabled = prefs.terminalNotificationsEnabled
@@ -2024,10 +2044,12 @@ class TerminalCommandHandler(
             val repliableCount = history.count { it.canReply }
 
             callbacks.onAddLog(TerminalLogItem("── Terminal Notifications ───────────", TerminalItemType.BANNER))
-            callbacks.onAddLog(TerminalLogItem("Status:      ${if (isEnabled) "Enabled (Active)" else "Disabled"}", TerminalItemType.OUTPUT))
-            callbacks.onAddLog(TerminalLogItem("Permission:  ${if (isGranted) "Granted" else "Missing (tap Settings to enable)"}", if (isGranted) TerminalItemType.OUTPUT else TerminalItemType.ERROR))
-            callbacks.onAddLog(TerminalLogItem("Filter:      $appsStr", TerminalItemType.OUTPUT))
-            callbacks.onAddLog(TerminalLogItem("Intercepted: ${history.size} notifications ($repliableCount repliable)", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("Status:       ${if (isEnabled) "Enabled (Live Feed Active)" else "Disabled (Live feed off)"}", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("Save Mode:    ${if (prefs.saveAllNotifications) "Enabled (Auto-saving all notifications)" else "Disabled"}", TerminalItemType.SUCCESS))
+            callbacks.onAddLog(TerminalLogItem("Database:     $savedCount saved notifications in history", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("Permission:   ${if (isGranted) "Granted" else "Missing (tap Settings to enable)"}", if (isGranted) TerminalItemType.OUTPUT else TerminalItemType.ERROR))
+            callbacks.onAddLog(TerminalLogItem("Filter:       $appsStr", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("Live Session: ${history.size} notifications ($repliableCount repliable)", TerminalItemType.OUTPUT))
 
             if (history.isNotEmpty()) {
                 callbacks.onAddLog(TerminalLogItem("Recent Feed:", TerminalItemType.BANNER))
@@ -2038,19 +2060,86 @@ class TerminalCommandHandler(
             }
 
             callbacks.onAddLog(TerminalLogItem("Commands:", TerminalItemType.OUTPUT))
-            callbacks.onAddLog(TerminalLogItem("  r <message>    : Quick reply to latest incoming message", TerminalItemType.SUCCESS))
-            callbacks.onAddLog(TerminalLogItem("  r <id> <msg>   : Reply to notification by #ID", TerminalItemType.SUCCESS))
-            callbacks.onAddLog(TerminalLogItem("  notif replies  : Show all repliable messages", TerminalItemType.OUTPUT))
-            callbacks.onAddLog(TerminalLogItem("  notif on / off : Toggle notifications", TerminalItemType.OUTPUT))
-            callbacks.onAddLog(TerminalLogItem("  notif history  : Show notification history with #IDs", TerminalItemType.OUTPUT))
-            callbacks.onAddLog(TerminalLogItem("  notif apps     : List allowed notification apps", TerminalItemType.OUTPUT))
-            callbacks.onAddLog(TerminalLogItem("  notif test     : Send a test repliable notification", TerminalItemType.OUTPUT))
-            callbacks.onAddLog(TerminalLogItem("  notif settings : Open Android Notification Access", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("  notif saved [n]     : View saved notifications from database", TerminalItemType.SUCCESS))
+            callbacks.onAddLog(TerminalLogItem("  notif search <term> : Search saved notifications", TerminalItemType.SUCCESS))
+            callbacks.onAddLog(TerminalLogItem("  notif app <name>    : Filter saved notifications by app", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("  notif export        : Export all saved notifications to ~/saved_notifications.txt", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("  notif count         : Show total count of saved notifications", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("  r <message>         : Quick reply to latest incoming message", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("  r <id> <msg>        : Reply to notification by #ID", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("  notif on / off      : Toggle live notifications in terminal", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("  notif history       : Show session notification history with #IDs", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("  notif clear saved   : Clear saved notifications database", TerminalItemType.OUTPUT))
+            callbacks.onAddLog(TerminalLogItem("  notif settings      : Open Android Notification Access", TerminalItemType.OUTPUT))
             callbacks.onAddLog(TerminalLogItem("─────────────────────────────────────", TerminalItemType.BANNER))
             return
         }
 
         when (args[0].lowercase()) {
+            "saved", "all", "archive", "list" -> {
+                val limit = if (args.size > 1) {
+                    if (args[1].lowercase() == "all") 200 else args[1].toIntOrNull() ?: 20
+                } else {
+                    20
+                }
+                val savedList = notifDb.getAll(limit = limit)
+                if (savedList.isEmpty()) {
+                    callbacks.onAddLog(TerminalLogItem("No saved notifications found in database yet.", TerminalItemType.OUTPUT))
+                } else {
+                    callbacks.onAddLog(TerminalLogItem("── Saved Notifications (${savedList.size} of $savedCount) ───────────", TerminalItemType.BANNER))
+                    for (n in savedList) {
+                        callbacks.onAddLog(formatNotificationItem(n.replyId, n.timestamp, n.appLabel, n.packageName, n.title, n.text, n.canReply))
+                    }
+                    callbacks.onAddLog(TerminalLogItem("─────────────────────────────────────", TerminalItemType.BANNER))
+                }
+            }
+            "search", "find" -> {
+                val query = args.drop(1).joinToString(" ").trim()
+                if (query.isEmpty()) {
+                    callbacks.onAddLog(TerminalLogItem("Usage: notif search <keyword/app/name>", TerminalItemType.ERROR))
+                    return
+                }
+                val results = notifDb.search(query, limit = 50)
+                if (results.isEmpty()) {
+                    callbacks.onAddLog(TerminalLogItem("No saved notifications matching '$query'.", TerminalItemType.OUTPUT))
+                } else {
+                    callbacks.onAddLog(TerminalLogItem("── Search Results for '$query' (${results.size}) ───────────", TerminalItemType.BANNER))
+                    for (n in results) {
+                        callbacks.onAddLog(formatNotificationItem(n.replyId, n.timestamp, n.appLabel, n.packageName, n.title, n.text, n.canReply))
+                    }
+                    callbacks.onAddLog(TerminalLogItem("─────────────────────────────────────", TerminalItemType.BANNER))
+                }
+            }
+            "app" -> {
+                val appName = args.drop(1).joinToString(" ").trim()
+                if (appName.isEmpty()) {
+                    callbacks.onAddLog(TerminalLogItem("Usage: notif app <app_name>", TerminalItemType.ERROR))
+                    return
+                }
+                val results = notifDb.getByPackage(appName, limit = 50)
+                if (results.isEmpty()) {
+                    callbacks.onAddLog(TerminalLogItem("No saved notifications found for app '$appName'.", TerminalItemType.OUTPUT))
+                } else {
+                    callbacks.onAddLog(TerminalLogItem("── Saved Notifications for '$appName' (${results.size}) ───────────", TerminalItemType.BANNER))
+                    for (n in results) {
+                        callbacks.onAddLog(formatNotificationItem(n.replyId, n.timestamp, n.appLabel, n.packageName, n.title, n.text, n.canReply))
+                    }
+                    callbacks.onAddLog(TerminalLogItem("─────────────────────────────────────", TerminalItemType.BANNER))
+                }
+            }
+            "count" -> {
+                callbacks.onAddLog(TerminalLogItem("Total saved notifications in database: $savedCount", TerminalItemType.SUCCESS))
+            }
+            "export" -> {
+                val exportFile = File(getDefaultDirectory(), "saved_notifications.txt")
+                val count = notifDb.exportToFile(exportFile)
+                if (count >= 0) {
+                    callbacks.onAddLog(TerminalLogItem("✓ Exported $count notifications to ~/saved_notifications.txt", TerminalItemType.SUCCESS))
+                    callbacks.onAddLog(TerminalLogItem("Use 'cat saved_notifications.txt' to view in terminal.", TerminalItemType.OUTPUT))
+                } else {
+                    callbacks.onAddLog(TerminalLogItem("Failed to export notifications.", TerminalItemType.ERROR))
+                }
+            }
             "reply", "r" -> {
                 handleReplyCommand(args.drop(1))
             }
@@ -2066,16 +2155,25 @@ class TerminalCommandHandler(
                     openNotificationListenerSettings()
                 } else {
                     TerminalNotificationListenerService.ensureServiceBound(context)
-                    callbacks.onAddLog(TerminalLogItem("Terminal notifications enabled! Incoming messages will appear in terminal.", TerminalItemType.SUCCESS))
+                    callbacks.onAddLog(TerminalLogItem("Terminal live notifications enabled! Incoming messages will stream to terminal.", TerminalItemType.SUCCESS))
                 }
             }
             "off", "disable" -> {
                 prefs.terminalNotificationsEnabled = false
-                callbacks.onAddLog(TerminalLogItem("Terminal notifications disabled.", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("Terminal live notifications disabled. (Notifications are still saved in database)", TerminalItemType.OUTPUT))
             }
             "history", "log", "recent" -> {
                 if (history.isEmpty()) {
-                    callbacks.onAddLog(TerminalLogItem("No notifications captured yet.", TerminalItemType.OUTPUT))
+                    val saved = notifDb.getAll(limit = 20)
+                    if (saved.isEmpty()) {
+                        callbacks.onAddLog(TerminalLogItem("No notifications captured yet.", TerminalItemType.OUTPUT))
+                    } else {
+                        callbacks.onAddLog(TerminalLogItem("── Saved Notification History (${saved.size}) ───────────", TerminalItemType.BANNER))
+                        for (rec in saved) {
+                            callbacks.onAddLog(formatNotificationItem(rec.replyId, rec.timestamp, rec.appLabel, rec.packageName, rec.title, rec.text, rec.canReply))
+                        }
+                        callbacks.onAddLog(TerminalLogItem("─────────────────────────────────────", TerminalItemType.BANNER))
+                    }
                 } else {
                     callbacks.onAddLog(TerminalLogItem("── Notification History (${history.size}) ───────────", TerminalItemType.BANNER))
                     for (rec in history) {
@@ -2085,10 +2183,15 @@ class TerminalCommandHandler(
                 }
             }
             "clear" -> {
-                synchronized(TerminalNotificationListenerService.recentHistory) {
-                    TerminalNotificationListenerService.recentHistory.clear()
+                if (args.size > 1 && (args[1].lowercase() == "saved" || args[1].lowercase() == "db" || args[1].lowercase() == "all")) {
+                    val count = notifDb.clearAll()
+                    callbacks.onAddLog(TerminalLogItem("Cleared $count saved notifications from database.", TerminalItemType.SUCCESS))
+                } else {
+                    synchronized(TerminalNotificationListenerService.recentHistory) {
+                        TerminalNotificationListenerService.recentHistory.clear()
+                    }
+                    callbacks.onAddLog(TerminalLogItem("Live notification feed cleared. (Use 'notif clear saved' to clear database)", TerminalItemType.SUCCESS))
                 }
-                callbacks.onAddLog(TerminalLogItem("Notification history cleared.", TerminalItemType.SUCCESS))
             }
             "settings", "perm", "permission" -> {
                 callbacks.onAddLog(TerminalLogItem("Opening Notification Access settings...", TerminalItemType.OUTPUT))
@@ -2136,6 +2239,10 @@ class TerminalCommandHandler(
                     time = now,
                     canReply = true
                 )
+                // Also save to database
+                notifDb.save(nonRepliableRecord)
+                notifDb.save(repliableRecord)
+
                 synchronized(TerminalNotificationListenerService.recentHistory) {
                     TerminalNotificationListenerService.recentHistory.add(nonRepliableRecord)
                     TerminalNotificationListenerService.recentHistory.add(repliableRecord)
@@ -2163,10 +2270,10 @@ class TerminalCommandHandler(
                         true
                     )
                 )
-                callbacks.onAddLog(TerminalLogItem("💡 Test notifications created! Notice YouTube has NO reply option, while WhatsApp has reply option. Type 'r Got it!' to test.", TerminalItemType.SUCCESS))
+                callbacks.onAddLog(TerminalLogItem("💡 Test notifications created and saved to DB! Type 'r Got it!' to test.", TerminalItemType.SUCCESS))
             }
             else -> {
-                callbacks.onAddLog(TerminalLogItem("Usage: notif [on|off|history|replies|clear|apps|test|settings]", TerminalItemType.ERROR))
+                callbacks.onAddLog(TerminalLogItem("Usage: notif [saved|search|app|export|count|on|off|history|replies|clear|apps|test|settings]", TerminalItemType.ERROR))
             }
         }
     }
@@ -2540,12 +2647,18 @@ class TerminalCommandHandler(
 
     fun getSuggestions(query: String): List<TerminalSuggestion> {
         val q = query.trim().lowercase()
+
+        // Return cached results instantly when query hasn't changed
+        if (query == lastSuggestionQuery) {
+            return lastSuggestions
+        }
+
         val list = mutableListOf<TerminalSuggestion>()
 
         val commands = listOf(
             "help", "apps", "music", "player", "mp", "call", "callb", "wa", "wac", "wam", "whatsapp", "chrome",
             "cd", "pwd", "ls", "open", "info", "uninstall",
-            "history", "pin", "unpin", "theme", "battery", "notif", "reply", "r", "time", "date",
+            "history", "pin", "unpin", "theme", "battery", "notif", "saved", "reply", "r", "time", "date",
             "device", "alias", "search", "settings", "mode", "clear"
         )
 
@@ -2605,6 +2718,23 @@ class TerminalCommandHandler(
                 }
                 return list
             }
+        }
+
+        if (q == "notif" || q == "notifications" || q.startsWith("notif ") || q.startsWith("notifications ") ||
+            q == "saved" || q.startsWith("saved ")
+        ) {
+            val prefix = if (q.startsWith("notifications")) "notifications " else if (q.startsWith("saved")) "notif " else "notif "
+            list.add(TerminalSuggestion("💾 ${prefix}saved (View saved notifications)", "${prefix}saved", executeImmediately = true))
+            list.add(TerminalSuggestion("🔍 ${prefix}search <term> (Search notification history)", "${prefix}search ", executeImmediately = false))
+            list.add(TerminalSuggestion("📱 ${prefix}app <name> (Filter by app)", "${prefix}app ", executeImmediately = false))
+            list.add(TerminalSuggestion("📄 ${prefix}export (Export to ~/saved_notifications.txt)", "${prefix}export", executeImmediately = true))
+            list.add(TerminalSuggestion("📊 ${prefix}count (Total count of saved notifications)", "${prefix}count", executeImmediately = true))
+            list.add(TerminalSuggestion("💬 ${prefix}replies (Show repliable messages)", "${prefix}replies", executeImmediately = true))
+            list.add(TerminalSuggestion("📜 ${prefix}history (Show recent history)", "${prefix}history", executeImmediately = true))
+            list.add(TerminalSuggestion("⚡ ${prefix}on (Enable live feed in terminal)", "${prefix}on", executeImmediately = true))
+            list.add(TerminalSuggestion("🛑 ${prefix}off (Disable live feed in terminal)", "${prefix}off", executeImmediately = true))
+            list.add(TerminalSuggestion("🧹 ${prefix}clear saved (Clear saved database)", "${prefix}clear saved", executeImmediately = true))
+            return list
         }
 
         if (q.startsWith("pin ") || q.startsWith("unpin ")) {
@@ -2961,6 +3091,9 @@ class TerminalCommandHandler(
             )
         }
 
+        // Cache the result for this query
+        lastSuggestionQuery = query
+        lastSuggestions = list
         return list
     }
 
