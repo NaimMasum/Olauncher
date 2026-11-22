@@ -19,7 +19,8 @@ data class SystemStats(
     val ramPercent: Int,
     val usedRamMb: Long,
     val totalRamMb: Long,
-    val deviceUsage: String
+    val deviceUsage: String,
+    val deviceUsagePercent: Int
 )
 
 class SystemStatsMonitor(
@@ -85,6 +86,7 @@ class SystemStatsMonitor(
 
     private var lastUsageQueryTime: Long = 0L
     private var cachedDeviceUsage: String = "--"
+    private var cachedDeviceUsagePercent: Int = 0
 
     private fun isUsagePermissionGranted(): Boolean {
         return try {
@@ -110,16 +112,17 @@ class SystemStatsMonitor(
         }
     }
 
-    private fun sampleDeviceUsage(): String {
+    private fun sampleDeviceUsage(): Pair<String, Int> {
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastUsageQueryTime < 15000L && cachedDeviceUsage != "--") {
-            return cachedDeviceUsage
+            return Pair(cachedDeviceUsage, cachedDeviceUsagePercent)
         }
         lastUsageQueryTime = now
 
         if (!isUsagePermissionGranted()) {
             cachedDeviceUsage = "--"
-            return cachedDeviceUsage
+            cachedDeviceUsagePercent = 0
+            return Pair(cachedDeviceUsage, cachedDeviceUsagePercent)
         }
 
         try {
@@ -154,6 +157,11 @@ class SystemStatsMonitor(
                 }
             }
 
+            cachedDeviceUsagePercent = if (timeSpent > 0L) {
+                // Scale based on 8-hour target baseline (8h = 100%)
+                ((timeSpent * 100L) / (8 * 3600 * 1000L)).toInt().coerceIn(1, 100)
+            } else 0
+
             cachedDeviceUsage = when {
                 timeSpent <= 0L -> "<1m"
                 else -> {
@@ -166,22 +174,24 @@ class SystemStatsMonitor(
         } catch (e: Exception) {
             Log.w(TAG, "Error calculating device usage: ${e.message}")
             cachedDeviceUsage = "--"
+            cachedDeviceUsagePercent = 0
         }
-        return cachedDeviceUsage
+        return Pair(cachedDeviceUsage, cachedDeviceUsagePercent)
     }
 
     private fun sampleStats(): SystemStats {
         val ram = sampleRam()
         val cpu = sampleCpu()
         val gpu = sampleGpu()
-        val usage = sampleDeviceUsage()
+        val (usageStr, usagePercent) = sampleDeviceUsage()
         return SystemStats(
             cpuPercent = cpu,
             gpuPercent = gpu,
             ramPercent = ram.first,
             usedRamMb = ram.second,
             totalRamMb = ram.third,
-            deviceUsage = usage
+            deviceUsage = usageStr,
+            deviceUsagePercent = usagePercent
         )
     }
 

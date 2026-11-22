@@ -271,61 +271,189 @@
                     android:textSize="11sp" />
             </LinearLayout>
 
-            <!-- Square Box for GPU, CPU, RAM & Device Usage (left side of the time, moved away from clock) -->
+            <!-- System Stats Bar (extended into left side with live usage bars) -->
             <LinearLayout
                 android:id="@+id/llSystemStatsBox"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_centerVertical="true"
+                android:layout_alignParentStart="true"
                 android:layout_toStartOf="@id/terminalClockWidget"
-                android:layout_marginEnd="20dp"
+                android:layout_centerVertical="true"
+                android:layout_marginStart="2dp"
+                android:layout_marginEnd="12dp"
                 android:background="@drawable/bg_terminal_stats_box"
-                android:gravity="center"
-                android:minWidth="56dp"
+                android:gravity="center_vertical"
                 android:minHeight="48dp"
                 android:orientation="vertical"
                 android:paddingHorizontal="6dp"
                 android:paddingVertical="3dp">
 
-                <TextView
-                    android:id="@+id/tvStatCpu"
-                    android:layout_width="wrap_content"
+                <!-- Row 1: CPU -->
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:includeFontPadding="false"
-                    android:text="CPU --%"
-                    android:textSize="9.5sp"
-                    android:textStyle="bold" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/tvStatGpu"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:includeFontPadding="false"
-                    android:text="GPU --%"
-                    android:textSize="9.5sp"
-                    android:textStyle="bold" />
+                    <TextView
+                        android:id="@+id/tvLabelCpu"
+                        android:layout_width="22dp"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:includeFontPadding="false"
+                        android:text="CPU"
+                        android:textSize="9sp"
+                        android:textStyle="bold" />
 
-                <TextView
-                    android:id="@+id/tvStatRam"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:includeFontPadding="false"
-                    android:text="RAM --%"
-                    android:textSize="9.5sp"
-                    android:textStyle="bold" />
+                    <ProgressBar
+                        android:id="@+id/pbStatCpu"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="0dp"
+                        android:layout_height="3.5dp"
+                        android:layout_weight="1"
+                        android:layout_marginHorizontal="4dp"
+                        android:max="100"
+                        android:progress="0"
+                        android:progressDrawable="@drawable/bg_terminal_progress_bar" />
 
-                <TextView
-                    android:id="@+id/tvStatUsage"
-                    android:layout_width="wrap_content"
+                    <TextView
+                        android:id="@+id/tvStatCpu"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:gravity="end"
+                        android:includeFontPadding="false"
+                        android:minWidth="28dp"
+                        android:text="--%"
+                        android:textSize="9sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Row 2: GPU -->
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:includeFontPadding="false"
-                    android:text="USE --"
-                    android:textSize="9.5sp"
-                    android:textStyle="bold" />
+                    android:layout_marginTop="1dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvLabelGpu"
+                        android:layout_width="22dp"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:includeFontPadding="false"
+                        android:text="GPU"
+                        android:textSize="9sp"
+                        android:textStyle="bold" />
+
+                    <ProgressBar
+                        android:id="@+id/pbStatGpu"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="0dp"
+                        android:layout_height="3.5dp"
+                        android:layout_weight="1"
+                        android:layout_marginHorizontal="4dp"
+                        android:max="100"
+                        android:progress="0"
+                        android:progressDrawable="@drawable/bg_terminal_progress_bar" />
+
+                    <TextView
+                        android:id="@+id/tvStatGpu"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:gravity="end"
+                        android:includeFontPadding="false"
+                        android:minWidth="28dp"
+                        android:text="--%"
+                        android:textSize="9sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Row 3: RAM -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvLabelRam"
+                        android:layout_width="22dp"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:includeFontPadding="false"
+                        android:text="RAM"
+                        android:textSize="9sp"
+                        android:textStyle="bold" />
+
+                    <ProgressBar
+                        android:id="@+id/pbStatRam"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="0dp"
+                        android:layout_height="3.5dp"
+                        android:layout_weight="1"
+                        android:layout_marginHorizontal="4dp"
+                        android:max="100"
+                        android:progress="0"
+                        android:progressDrawable="@drawable/bg_terminal_progress_bar" />
+
+                    <TextView
+                        android:id="@+id/tvStatRam"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:gravity="end"
+                        android:includeFontPadding="false"
+                        android:minWidth="28dp"
+                        android:text="--%"
+                        android:textSize="9sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- Row 4: Device Usage -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvLabelUsage"
+                        android:layout_width="22dp"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:includeFontPadding="false"
+                        android:text="USE"
+                        android:textSize="9sp"
+                        android:textStyle="bold" />
+
+                    <ProgressBar
+                        android:id="@+id/pbStatUsage"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="0dp"
+                        android:layout_height="3.5dp"
+                        android:layout_weight="1"
+                        android:layout_marginHorizontal="4dp"
+                        android:max="100"
+                        android:progress="0"
+                        android:progressDrawable="@drawable/bg_terminal_progress_bar" />
+
+                    <TextView
+                        android:id="@+id/tvStatUsage"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:gravity="end"
+                        android:includeFontPadding="false"
+                        android:minWidth="28dp"
+                        android:text="--"
+                        android:textSize="9sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
             </LinearLayout>
 
             <TextView

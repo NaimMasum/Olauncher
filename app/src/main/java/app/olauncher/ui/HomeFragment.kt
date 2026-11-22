@@ -1218,13 +1218,20 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             populateHomeScreen(true)
         }
 
-        // Top Bar: System Stats (CPU / GPU / RAM / Device Usage) Square Box on left of the time
+        // Top Bar: System Stats (CPU / GPU / RAM / Device Usage) Bar on left of the time
         systemStatsMonitor = app.olauncher.ui.terminal.SystemStatsMonitor(requireContext(), activity?.window) { stats ->
             if (isAdded) {
-                binding.tvStatCpu?.text = "CPU ${stats.cpuPercent}%"
-                binding.tvStatGpu?.text = "GPU ${stats.gpuPercent}%"
-                binding.tvStatRam?.text = "RAM ${stats.ramPercent}%"
-                binding.tvStatUsage?.text = "USE ${stats.deviceUsage}"
+                binding.tvStatCpu?.text = "${stats.cpuPercent}%"
+                binding.pbStatCpu?.progress = stats.cpuPercent
+
+                binding.tvStatGpu?.text = "${stats.gpuPercent}%"
+                binding.pbStatGpu?.progress = stats.gpuPercent
+
+                binding.tvStatRam?.text = "${stats.ramPercent}%"
+                binding.pbStatRam?.progress = stats.ramPercent
+
+                binding.tvStatUsage?.text = stats.deviceUsage
+                binding.pbStatUsage?.progress = stats.deviceUsagePercent
             }
         }
         systemStatsMonitor?.start()
@@ -1363,10 +1370,29 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         val boxBg = binding.llSystemStatsBox?.background?.mutate() as? android.graphics.drawable.GradientDrawable
         val strokeWidth = (1 * resources.displayMetrics.density).toInt().coerceAtLeast(1)
         boxBg?.setStroke(strokeWidth, theme.secondaryColor)
+
+        val trackColor = (theme.secondaryColor and 0x00FFFFFF) or (0x33 shl 24)
+        val trackCsl = android.content.res.ColorStateList.valueOf(trackColor)
+
+        binding.tvLabelCpu?.setTextColor(theme.accentColor)
         binding.tvStatCpu?.setTextColor(theme.accentColor)
+        binding.pbStatCpu?.progressTintList = android.content.res.ColorStateList.valueOf(theme.accentColor)
+        binding.pbStatCpu?.progressBackgroundTintList = trackCsl
+
+        binding.tvLabelGpu?.setTextColor(theme.promptColor)
         binding.tvStatGpu?.setTextColor(theme.promptColor)
+        binding.pbStatGpu?.progressTintList = android.content.res.ColorStateList.valueOf(theme.promptColor)
+        binding.pbStatGpu?.progressBackgroundTintList = trackCsl
+
+        binding.tvLabelRam?.setTextColor(theme.textColor)
         binding.tvStatRam?.setTextColor(theme.textColor)
+        binding.pbStatRam?.progressTintList = android.content.res.ColorStateList.valueOf(theme.textColor)
+        binding.pbStatRam?.progressBackgroundTintList = trackCsl
+
+        binding.tvLabelUsage?.setTextColor(theme.secondaryColor)
         binding.tvStatUsage?.setTextColor(theme.secondaryColor)
+        binding.pbStatUsage?.progressTintList = android.content.res.ColorStateList.valueOf(theme.secondaryColor)
+        binding.pbStatUsage?.progressBackgroundTintList = trackCsl
         binding.tvTerminalPrompt.text = terminalCommandHandler?.getPromptText() ?: "naim@android:$ "
         binding.etTerminalInput.setTextColor(theme.textColor)
         binding.etTerminalInput.setHintTextColor(theme.secondaryColor)
