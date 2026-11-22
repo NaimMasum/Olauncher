@@ -97,6 +97,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     private var lastLoggedNotificationMsg: String? = null
     private var lastLoggedNotificationTime: Long = 0L
     private var systemStatsMonitor: app.olauncher.ui.terminal.SystemStatsMonitor? = null
+    private var terminalGlobalLayoutListener: android.view.ViewTreeObserver.OnGlobalLayoutListener? = null
 
     // Debounce handler for suggestion refresh — prevents blocking UI on every keystroke
     private val suggestionDebounceHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -266,6 +267,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         if (prefs.showStatusBar) showStatusBar()
         else hideStatusBar()
         if (prefs.terminalMode) {
+            updateTerminalInsets()
             systemStatsMonitor?.start()
             binding.etTerminalInput.requestFocus()
             if (prefs.terminalKeyboardVisible) {
@@ -947,6 +949,45 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         }
     }
 
+    private fun updateTerminalInsets(imeBottomFromInsets: Int = 0) {
+        if (_binding == null || binding.terminalLayout.visibility != View.VISIBLE) return
+
+        val rootView = binding.terminalLayout.rootView ?: return
+        val rect = android.graphics.Rect()
+        rootView.getWindowVisibleDisplayFrame(rect)
+        val screenHeight = rootView.height
+        val displayFrameDiff = if (screenHeight > 0) (screenHeight - rect.bottom).coerceAtLeast(0) else 0
+
+        val windowInsets = ViewCompat.getRootWindowInsets(binding.terminalLayout)
+        val sysBars = windowInsets?.getInsets(WindowInsetsCompat.Type.systemBars())
+        val navBarBottom = sysBars?.bottom ?: 0
+        val statusBarTop = sysBars?.top ?: 0
+
+        val customKeyboardVisible = binding.includedKeyboard.llKeyboardRoot.visibility == View.VISIBLE
+
+        val effectiveImeHeight = maxOf(imeBottomFromInsets, displayFrameDiff)
+
+        val bottomPadding = if (!customKeyboardVisible && effectiveImeHeight > navBarBottom + 40.dpToPx()) {
+            effectiveImeHeight + 6.dpToPx()
+        } else {
+            kotlin.math.max(navBarBottom + 8.dpToPx(), 16.dpToPx())
+        }
+
+        val topPadding = kotlin.math.max(statusBarTop + 8.dpToPx(), 36.dpToPx())
+
+        if (binding.terminalLayout.paddingBottom != bottomPadding || binding.terminalLayout.paddingTop != topPadding) {
+            binding.terminalLayout.updatePadding(
+                bottom = bottomPadding,
+                top = topPadding
+            )
+            if (bottomPadding > navBarBottom + 40.dpToPx()) {
+                binding.rvTerminalLog.post {
+                    binding.rvTerminalLog.scrollToPosition(terminalLogAdapter?.itemCount?.minus(1) ?: 0)
+                }
+            }
+        }
+    }
+
     private fun initTerminal() {
         if (isTerminalInitialized) return
         isTerminalInitialized = true
@@ -1273,8 +1314,10 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             if (visible) {
                 binding.etTerminalInput.hideKeyboard()
             } else {
+                binding.etTerminalInput.requestFocus()
                 binding.etTerminalInput.showKeyboard()
             }
+            updateTerminalInsets()
         }
 
         updateKeyboardVisibility(prefs.terminalKeyboardVisible)
@@ -1303,14 +1346,21 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
         refreshSuggestions()
 
-        ViewCompat.setOnApplyWindowInsetsListener(binding.terminalLayout) { view, windowInsets ->
-            val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.updatePadding(
-                bottom = kotlin.math.max(insets.bottom + 8.dpToPx(), 16.dpToPx()),
-                top = kotlin.math.max(insets.top + 8.dpToPx(), 36.dpToPx())
-            )
+        ViewCompat.setOnApplyWindowInsetsListener(binding.terminalLayout) { _, windowInsets ->
+            val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            val imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
+            val imeBottom = if (imeVisible || ime.bottom > 0) ime.bottom else 0
+            updateTerminalInsets(imeBottom)
             windowInsets
         }
+
+        terminalGlobalLayoutListener?.let {
+            binding.terminalLayout.viewTreeObserver.removeOnGlobalLayoutListener(it)
+        }
+        terminalGlobalLayoutListener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            updateTerminalInsets()
+        }
+        binding.terminalLayout.viewTreeObserver.addOnGlobalLayoutListener(terminalGlobalLayoutListener)
 
         if (!isReceiverRegistered) {
             val filter = IntentFilter().apply {
@@ -1696,6 +1746,16 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     override fun onDestroyView() {
+        terminalGlobalLayoutListener?.let { listener ->
+            try {
+                if (_binding != null && binding.terminalLayout.viewTreeObserver.isAlive) {
+                    binding.terminalLayout.viewTreeObserver.removeOnGlobalLayoutListener(listener)
+                }
+            } catch (e: Exception) {
+                // ignore
+            }
+            terminalGlobalLayoutListener = null
+        }
         systemStatsMonitor?.stop()
         systemStatsMonitor = null
         TerminalNotificationListenerService.liveNotificationCallback = null
