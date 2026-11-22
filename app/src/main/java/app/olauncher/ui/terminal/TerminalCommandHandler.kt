@@ -518,6 +518,7 @@ class TerminalCommandHandler(
             "device", "uname", "neofetch" -> showDeviceInfo()
             "stats", "status", "top", "hud", "ps" -> handleSystemStatsCommand(args)
             "alias" -> handleAlias(args)
+            "keycap" -> handleKeycapCommand(args)
             "search" -> {
                 val query = args.joinToString(" ")
                 if (query.isBlank()) {
@@ -1827,6 +1828,7 @@ class TerminalCommandHandler(
             "  wa msg <name>   : Message contact on WhatsApp (or 'wam <name> [text]')",
             "  music [cmd]     : Terminal Music Player (play, pause, next, prev, list, folder, loop, shuffle)",
             "  chrome [url]    : Open URL in Chrome (e.g. 'chrome open facebook.com')",
+            "  keycap [cmd]    : Assign keyboard key to app on hold (e.g. 'keycap set f facebook')",
             "",
             "Networking & Internet:",
             "  ping <host> [n] : Ping host with latency metrics (e.g. 'ping google.com')",
@@ -2782,6 +2784,130 @@ class TerminalCommandHandler(
         prefs.terminalAliases = json.toString()
     }
 
+    fun loadKeycaps(): MutableMap<String, String> {
+        val raw = prefs.terminalKeycaps
+        if (raw.isBlank()) return mutableMapOf()
+        return try {
+            val json = JSONObject(raw)
+            val map = mutableMapOf<String, String>()
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                map[k.lowercase()] = json.getString(k)
+            }
+            map
+        } catch (e: Exception) {
+            mutableMapOf()
+        }
+    }
+
+    private fun saveKeycaps(map: Map<String, String>) {
+        val json = JSONObject(map)
+        prefs.terminalKeycaps = json.toString()
+    }
+
+    fun getKeycapApp(key: String): AppModel.App? {
+        val keycaps = loadKeycaps()
+        val appName = keycaps[key.lowercase()] ?: return null
+        return findApp(appName)
+    }
+
+    fun logKeycapLaunch(key: String, app: AppModel.App) {
+        if (isLiveStatsActive) {
+            stopLiveStats()
+        }
+        callbacks.onAddLog(TerminalLogItem("⚡ [$key] Launching ${app.appLabel}...", TerminalItemType.SUCCESS))
+    }
+
+    private fun handleKeycapCommand(args: List<String>) {
+        val keycaps = loadKeycaps()
+
+        if (args.isEmpty() || args[0].equals("list", ignoreCase = true)) {
+            if (keycaps.isEmpty()) {
+                callbacks.onAddLog(TerminalLogItem("No keycaps assigned.", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("Usage: keycap set <key> <app_name>", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("Example: keycap set f facebook", TerminalItemType.OUTPUT))
+            } else {
+                callbacks.onAddLog(TerminalLogItem("Keycap Quick-Launch Bindings (${keycaps.size}):", TerminalItemType.SUCCESS))
+                for ((k, v) in keycaps.toSortedMap()) {
+                    val app = findApp(v)
+                    val label = app?.appLabel ?: v
+                    callbacks.onAddLog(TerminalLogItem("  [$k] -> $label", TerminalItemType.OUTPUT))
+                }
+                callbacks.onAddLog(TerminalLogItem("Hold any assigned key on the keyboard to launch.", TerminalItemType.OUTPUT))
+            }
+            return
+        }
+
+        when (args[0].lowercase()) {
+            "set", "add" -> {
+                if (args.size < 3) {
+                    callbacks.onAddLog(TerminalLogItem("Usage: keycap set <key> <app_name>", TerminalItemType.ERROR))
+                    callbacks.onAddLog(TerminalLogItem("Example: keycap set f facebook", TerminalItemType.ERROR))
+                    return
+                }
+                val key = args[1].lowercase()
+                if (key.length != 1) {
+                    callbacks.onAddLog(TerminalLogItem("Error: Key must be a single letter or number (e.g. 'f', 'c', '1').", TerminalItemType.ERROR))
+                    return
+                }
+                val appQuery = args.subList(2, args.size).joinToString(" ")
+                val app = findApp(appQuery)
+                if (app == null) {
+                    callbacks.onAddLog(TerminalLogItem("App '$appQuery' not found. Type 'apps' to see all installed apps.", TerminalItemType.ERROR))
+                    return
+                }
+                keycaps[key] = app.appLabel
+                saveKeycaps(keycaps)
+                callbacks.onAddLog(TerminalLogItem("Keycap set: [$key] -> ${app.appLabel}", TerminalItemType.SUCCESS))
+                callbacks.onAddLog(TerminalLogItem("Hold '$key' on keyboard to launch ${app.appLabel}.", TerminalItemType.OUTPUT))
+            }
+            "unset", "rm", "remove", "delete" -> {
+                if (args.size < 2) {
+                    callbacks.onAddLog(TerminalLogItem("Usage: keycap unset <key>", TerminalItemType.ERROR))
+                    return
+                }
+                val key = args[1].lowercase()
+                if (keycaps.remove(key) != null) {
+                    saveKeycaps(keycaps)
+                    callbacks.onAddLog(TerminalLogItem("Keycap removed for [$key].", TerminalItemType.SUCCESS))
+                } else {
+                    callbacks.onAddLog(TerminalLogItem("No keycap assigned for [$key].", TerminalItemType.ERROR))
+                }
+            }
+            "clear" -> {
+                keycaps.clear()
+                saveKeycaps(keycaps)
+                callbacks.onAddLog(TerminalLogItem("All keycaps cleared.", TerminalItemType.SUCCESS))
+            }
+            "help", "?" -> {
+                callbacks.onAddLog(TerminalLogItem("Keycap Quick-Launch Usage:", TerminalItemType.SUCCESS))
+                callbacks.onAddLog(TerminalLogItem("  keycap set <key> <app>  : Assign key to app (e.g. 'keycap set f facebook')", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  keycap unset <key>      : Remove key assignment (or 'keycap rm <key>')", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  keycap list             : Show all key bindings", TerminalItemType.OUTPUT))
+                callbacks.onAddLog(TerminalLogItem("  keycap clear            : Clear all key bindings", TerminalItemType.OUTPUT))
+            }
+            else -> {
+                if (args.size >= 2 && args[0].length == 1) {
+                    val key = args[0].lowercase()
+                    val appQuery = args.subList(1, args.size).joinToString(" ")
+                    val app = findApp(appQuery)
+                    if (app == null) {
+                        callbacks.onAddLog(TerminalLogItem("App '$appQuery' not found. Type 'apps' to see all installed apps.", TerminalItemType.ERROR))
+                        return
+                    }
+                    keycaps[key] = app.appLabel
+                    saveKeycaps(keycaps)
+                    callbacks.onAddLog(TerminalLogItem("Keycap set: [$key] -> ${app.appLabel}", TerminalItemType.SUCCESS))
+                    callbacks.onAddLog(TerminalLogItem("Hold '$key' on keyboard to launch ${app.appLabel}.", TerminalItemType.OUTPUT))
+                } else {
+                    callbacks.onAddLog(TerminalLogItem("Unknown keycap command: ${args[0]}", TerminalItemType.ERROR))
+                    callbacks.onAddLog(TerminalLogItem("Usage: keycap set <key> <app_name> (e.g. 'keycap set f facebook')", TerminalItemType.OUTPUT))
+                }
+            }
+        }
+    }
+
     private fun handlePin(args: List<String>) {
         if (args.isEmpty()) {
             val pinned = getPinnedApps()
@@ -2964,7 +3090,7 @@ class TerminalCommandHandler(
             "help", "apps", "music", "player", "mp", "call", "callb", "wa", "wac", "wam", "whatsapp", "chrome",
             "cd", "pwd", "ls", "open", "info", "uninstall",
             "history", "pin", "unpin", "theme", "battery", "notif", "saved", "reply", "r", "time", "date",
-            "device", "alias", "search", "settings", "mode", "clear", "stats", "status", "top", "ps"
+            "device", "alias", "keycap", "search", "settings", "mode", "clear", "stats", "status", "top", "ps"
         )
 
         if (q.isEmpty()) {
@@ -3074,6 +3200,51 @@ class TerminalCommandHandler(
             for (t in themeIds) {
                 if (t.startsWith(sub)) {
                     list.add(TerminalSuggestion("theme $t", "theme $t", executeImmediately = true))
+                }
+            }
+            return list
+        }
+
+        if (q == "keycap" || q.startsWith("keycap ")) {
+            val sub = q.removePrefix("keycap").trim()
+            val parts = sub.split("\\s+".toRegex()).filter { it.isNotEmpty() }
+            if (parts.isEmpty()) {
+                list.add(TerminalSuggestion("keycap set ", "keycap set ", executeImmediately = false))
+                list.add(TerminalSuggestion("keycap list", "keycap list", executeImmediately = true))
+                list.add(TerminalSuggestion("keycap clear", "keycap clear", executeImmediately = true))
+                return list
+            }
+            when (parts[0].lowercase()) {
+                "set", "add" -> {
+                    if (parts.size == 1) {
+                        list.add(TerminalSuggestion("keycap set f ", "keycap set f ", executeImmediately = false))
+                    } else if (parts.size == 2) {
+                        val key = parts[1]
+                        val allApps = callbacks.getInstalledApps()
+                        for (app in allApps.take(6)) {
+                            list.add(TerminalSuggestion("keycap set $key ${app.appLabel}", "keycap set $key ${app.appLabel}", executeImmediately = true))
+                        }
+                    } else {
+                        val key = parts[1]
+                        val appQuery = parts.subList(2, parts.size).joinToString(" ")
+                        val allApps = callbacks.getInstalledApps()
+                        val matches = allApps.filter { it.appLabel.contains(appQuery, ignoreCase = true) }
+                        for (app in matches.take(6)) {
+                            list.add(TerminalSuggestion("keycap set $key ${app.appLabel}", "keycap set $key ${app.appLabel}", executeImmediately = true))
+                        }
+                    }
+                }
+                "rm", "remove", "unset" -> {
+                    val currentKeycaps = loadKeycaps()
+                    for (k in currentKeycaps.keys) {
+                        list.add(TerminalSuggestion("keycap unset $k", "keycap unset $k", executeImmediately = true))
+                    }
+                }
+                else -> {
+                    if ("set".startsWith(parts[0])) list.add(TerminalSuggestion("keycap set ", "keycap set ", executeImmediately = false))
+                    if ("list".startsWith(parts[0])) list.add(TerminalSuggestion("keycap list", "keycap list", executeImmediately = true))
+                    if ("unset".startsWith(parts[0])) list.add(TerminalSuggestion("keycap unset ", "keycap unset ", executeImmediately = false))
+                    if ("clear".startsWith(parts[0])) list.add(TerminalSuggestion("keycap clear", "keycap clear", executeImmediately = true))
                 }
             }
             return list

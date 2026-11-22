@@ -1274,6 +1274,18 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                         binding.etTerminalInput.setText("")
                     }
                 }
+            },
+            onKeyLongPressed = { key ->
+                val app = terminalCommandHandler?.getKeycapApp(key)
+                if (app != null) {
+                    requireActivity().runOnUiThread {
+                        terminalCommandHandler?.logKeycapLaunch(key, app)
+                        viewModel.selectedApp(app, Constants.FLAG_LAUNCH_APP)
+                    }
+                    true
+                } else {
+                    false
+                }
             }
         )
 

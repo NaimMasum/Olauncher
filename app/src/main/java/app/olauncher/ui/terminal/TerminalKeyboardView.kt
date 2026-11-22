@@ -27,7 +27,8 @@ class TerminalKeyboardView(
     private val onDownPressed: () -> Unit = {},
     private val onEscPressed: () -> Unit = {},
     private val onLeftPressed: () -> Unit = {},
-    private val onRightPressed: () -> Unit = {}
+    private val onRightPressed: () -> Unit = {},
+    private val onKeyLongPressed: (String) -> Boolean = { false }
 ) {
 
     private data class LetterKeyHolder(
@@ -168,9 +169,12 @@ class TerminalKeyboardView(
         val longPressRunnable = Runnable {
             longPressed = true
             performFastHaptic(view, true)
-            // Replace the instantly-typed tapChar with holdChar
+            // Replace the instantly-typed tapChar with holdChar or launch app if keycap assigned
             deleteLastChar()
-            appendChar(holdChar)
+            val handled = if (!isSymbolsMode) onKeyLongPressed(tapChar.lowercase()) else false
+            if (!handled) {
+                appendChar(holdChar)
+            }
         }
 
         view.setOnTouchListener { v, event ->
@@ -308,11 +312,24 @@ class TerminalKeyboardView(
                 )
                 cachedLetterKeys.add(holder)
 
-                // Instant firing on ACTION_DOWN
+                var longPressed = false
+                val longPressRunnable = Runnable {
+                    if (!isCtrlActive && !isSymbolsMode) {
+                        val handled = onKeyLongPressed(holder.letter.lowercase())
+                        if (handled) {
+                            longPressed = true
+                            performFastHaptic(tv, isLong = true)
+                            deleteLastChar()
+                        }
+                    }
+                }
+
+                // Instant firing on ACTION_DOWN, hold triggers keycap quick launch
                 tv.setOnTouchListener { v, event ->
                     when (event.action) {
                         MotionEvent.ACTION_DOWN -> {
                             v.isPressed = true
+                            longPressed = false
                             performFastHaptic(v, false)
                             if (isCtrlActive) {
                                 isCtrlActive = false
@@ -331,16 +348,20 @@ class TerminalKeyboardView(
                                     isShifted = false
                                     updateKeyboardDisplay()
                                 }
+                                mainHandler.removeCallbacks(longPressRunnable)
+                                mainHandler.postDelayed(longPressRunnable, 350L)
                             }
                             true
                         }
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                             v.isPressed = false
+                            mainHandler.removeCallbacks(longPressRunnable)
                             true
                         }
                         MotionEvent.ACTION_MOVE -> {
                             if (!isInsideView(v, event)) {
                                 v.isPressed = false
+                                mainHandler.removeCallbacks(longPressRunnable)
                             }
                             true
                         }

@@ -58,6 +58,7 @@ class Prefs(context: Context) {
     private val TERMINAL_MUSIC_SHUFFLE = "TERMINAL_MUSIC_SHUFFLE"
     private val TERMINAL_MUSIC_LOOP = "TERMINAL_MUSIC_LOOP"
     private val TERMINAL_MUSIC_BACKEND = "TERMINAL_MUSIC_BACKEND"
+    private val TERMINAL_KEYCAPS = "TERMINAL_KEYCAPS"
 
     private val APP_NAME_1 = "APP_NAME_1"
     private val APP_NAME_2 = "APP_NAME_2"
@@ -710,4 +711,8 @@ class Prefs(context: Context) {
     var saveAllNotifications: Boolean
         get() = prefs.getBoolean(TERMINAL_SAVE_ALL_NOTIFICATIONS, true)
         set(value) = prefs.edit { putBoolean(TERMINAL_SAVE_ALL_NOTIFICATIONS, value) }
+
+    var terminalKeycaps: String
+        get() = prefs.getString(TERMINAL_KEYCAPS, "") ?: ""
+        set(value) = prefs.edit { putString(TERMINAL_KEYCAPS, value) }
 }
