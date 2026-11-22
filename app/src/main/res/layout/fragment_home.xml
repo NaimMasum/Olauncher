@@ -229,8 +229,6 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:clipChildren="false"
-        android:clipToPadding="false"
         android:paddingTop="36dp"
         android:paddingBottom="64dp"
         android:paddingHorizontal="16dp"
@@ -243,11 +241,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:minHeight="64dp"
-            android:clipChildren="false"
-            android:clipToPadding="false"
             android:paddingHorizontal="4dp"
             android:paddingTop="2dp"
-            android:paddingBottom="10dp">
+            android:paddingBottom="6dp">
 
             <LinearLayout
                 android:id="@+id/terminalClockWidget"
@@ -487,7 +483,7 @@
             android:layout_height="0dp"
             android:layout_weight="1"
             android:layout_marginTop="4dp"
-            android:clipToPadding="false"
+            android:layout_marginBottom="4dp"
             android:scrollbars="vertical" />
 
         <androidx.recyclerview.widget.RecyclerView
