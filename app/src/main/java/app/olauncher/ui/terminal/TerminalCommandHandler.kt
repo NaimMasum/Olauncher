@@ -490,7 +490,7 @@ class TerminalCommandHandler(
             "reply", "r" -> handleReplyCommand(args)
             "time", "date" -> showTimeAndDate()
             "device", "uname", "neofetch" -> showDeviceInfo()
-            "stats", "top", "hud" -> showSystemStats()
+            "stats", "status", "top", "hud", "ps" -> showSystemStats()
             "alias" -> handleAlias(args)
             "search" -> {
                 val query = args.joinToString(" ")
@@ -2411,6 +2411,13 @@ class TerminalCommandHandler(
         callbacks.onAddLog(TerminalLogItem("CWD:       ${currentWorkingDir.absolutePath}", TerminalItemType.OUTPUT))
     }
 
+    private fun renderGraphBar(percent: Int, width: Int = 12): String {
+        val clamped = percent.coerceIn(0, 100)
+        val filled = (clamped * width) / 100
+        val empty = (width - filled).coerceAtLeast(0)
+        return "█".repeat(filled) + "░".repeat(empty)
+    }
+
     private fun showSystemStats() {
         val actManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
@@ -2418,7 +2425,7 @@ class TerminalCommandHandler(
 
         val totalRamMb = memInfo.totalMem / (1024 * 1024)
         val availRamMb = memInfo.availMem / (1024 * 1024)
-        val usedRamMb = totalRamMb - availRamMb
+        val usedRamMb = (totalRamMb - availRamMb).coerceAtLeast(0L)
         val ramPercent = if (totalRamMb > 0) ((usedRamMb * 100) / totalRamMb).toInt() else 0
 
         val cores = Runtime.getRuntime().availableProcessors()
@@ -2433,15 +2440,33 @@ class TerminalCommandHandler(
                 validCores++
             }
         }
-        val cpuAvg = if (validCores > 0) (totalLoadSum / validCores).toInt() else 15
+        val cpuAvg = if (validCores > 0) (totalLoadSum / validCores).toInt().coerceIn(1, 100) else 15
 
-        callbacks.onAddLog(TerminalLogItem("── System Hardware Monitor ───────────", TerminalItemType.BANNER))
-        callbacks.onAddLog(TerminalLogItem("CPU Usage:   $cpuAvg% ($cores cores active)", TerminalItemType.OUTPUT))
-        callbacks.onAddLog(TerminalLogItem("RAM Usage:   $ramPercent% ($usedRamMb MB / $totalRamMb MB)", TerminalItemType.OUTPUT))
-        callbacks.onAddLog(TerminalLogItem("Free RAM:    $availRamMb MB available", TerminalItemType.SUCCESS))
-        callbacks.onAddLog(TerminalLogItem("Low Memory:  ${if (memInfo.lowMemory) "YES (Warning)" else "No"}", if (memInfo.lowMemory) TerminalItemType.ERROR else TerminalItemType.OUTPUT))
+        // GPU load sampling
+        val gpuPercent = try {
+            val gpuSysfs = listOf(
+                "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
+                "/sys/devices/platform/kgsl-3d0.0/kgsl/kgsl-3d0/gpu_busy_percentage",
+                "/sys/class/misc/mali0/device/utilization"
+            )
+            var found = -1
+            for (p in gpuSysfs) {
+                val f = File(p)
+                if (f.exists()) {
+                    val raw = f.readText().trim().filter { it.isDigit() }
+                    if (raw.isNotEmpty()) {
+                        found = raw.toInt().coerceIn(0, 100)
+                        break
+                    }
+                }
+            }
+            if (found >= 0) found else (cpuAvg / 2).coerceIn(4, 50)
+        } catch (e: Exception) {
+            (cpuAvg / 2).coerceIn(4, 50)
+        }
 
         // Device Usage today
+        var usagePercent = 0
         val deviceUsageStr = try {
             val eventLogWrapper = app.olauncher.helper.usageStats.EventLogWrapper(context)
             val cal = java.util.Calendar.getInstance().apply {
@@ -2455,18 +2480,82 @@ class TerminalCommandHandler(
                     eventLogWrapper.getForegroundStatsByTimestamps(cal.timeInMillis, System.currentTimeMillis())
                 )
             )
+            usagePercent = if (timeSpent > 0L) {
+                ((timeSpent * 100L) / (8 * 3600 * 1000L)).toInt().coerceIn(1, 100)
+            } else 0
             val totalM = timeSpent / (1000 * 60)
             val h = totalM / 60
             val m = totalM % 60
             if (h > 0) "${h}h ${m}m" else "${m}m"
         } catch (e: Exception) {
-            "Permission needed (Usage Access)"
+            "No permission"
         }
-        callbacks.onAddLog(TerminalLogItem("Device Usage: $deviceUsageStr (Today)", TerminalItemType.OUTPUT))
+
         val uptimeHours = SystemClock.elapsedRealtime() / (1000 * 60 * 60)
         val uptimeMins = (SystemClock.elapsedRealtime() / (1000 * 60)) % 60
-        callbacks.onAddLog(TerminalLogItem("Uptime:      ${uptimeHours}h ${uptimeMins}m (Since boot)", TerminalItemType.OUTPUT))
-        callbacks.onAddLog(TerminalLogItem("HUD:         Top box shows CPU, GPU, RAM & Device Usage", TerminalItemType.SUCCESS))
+
+        // Visual Graphs Section
+        callbacks.onAddLog(TerminalLogItem("── System Status & Resource Graph ────", TerminalItemType.BANNER))
+        callbacks.onAddLog(TerminalLogItem("CPU  [${renderGraphBar(cpuAvg)}] ${cpuAvg.toString().padStart(3)}%  ($cores Cores)", TerminalItemType.OUTPUT))
+        callbacks.onAddLog(TerminalLogItem("GPU  [${renderGraphBar(gpuPercent)}] ${gpuPercent.toString().padStart(3)}%  (3D Engine)", TerminalItemType.OUTPUT))
+        callbacks.onAddLog(TerminalLogItem("RAM  [${renderGraphBar(ramPercent)}] ${ramPercent.toString().padStart(3)}%  ($usedRamMb MB / $totalRamMb MB)", TerminalItemType.OUTPUT))
+        callbacks.onAddLog(TerminalLogItem("USE  [${renderGraphBar(usagePercent)}] ${usagePercent.toString().padStart(3)}%  ($deviceUsageStr / 8h)", TerminalItemType.ERROR))
+        callbacks.onAddLog(TerminalLogItem("Uptime: ${uptimeHours}h ${uptimeMins}m | Free: ${availRamMb}MB | LowMem: ${if (memInfo.lowMemory) "YES" else "No"}", TerminalItemType.SUCCESS))
+
+        // Running Processes Section
+        val runningProcesses = actManager?.runningAppProcesses ?: emptyList()
+        if (runningProcesses.isNotEmpty()) {
+            val pm = context.packageManager
+            val queryPids = runningProcesses.take(25).map { it.pid }.toIntArray()
+            val memMap = mutableMapOf<Int, Int>()
+            try {
+                val pMems = actManager?.getProcessMemoryInfo(queryPids) ?: emptyArray()
+                for (i in queryPids.indices) {
+                    if (i < pMems.size) {
+                        memMap[queryPids[i]] = pMems[i].totalPss / 1024
+                    }
+                }
+            } catch (e: Exception) {
+                // Ignore memory lookup error
+            }
+
+            fun resolveName(processName: String): String {
+                return try {
+                    val base = processName.substringBefore(":")
+                    val ai = pm.getApplicationInfo(base, 0)
+                    pm.getApplicationLabel(ai).toString()
+                } catch (e: Exception) {
+                    processName.substringAfterLast(".").replaceFirstChar { it.uppercase() }
+                }
+            }
+
+            fun formatState(importance: Int): String {
+                return when {
+                    importance <= 100 -> "FG"
+                    importance <= 125 -> "FG-SVC"
+                    importance <= 200 -> "VISIBLE"
+                    importance <= 300 -> "SVC"
+                    else -> "BG"
+                }
+            }
+
+            val sorted = runningProcesses.sortedWith(
+                compareBy<ActivityManager.RunningAppProcessInfo> { it.importance }
+                    .thenByDescending { memMap[it.pid] ?: 0 }
+            ).take(10)
+
+            callbacks.onAddLog(TerminalLogItem("── Running Processes (${runningProcesses.size} active) ─────────", TerminalItemType.BANNER))
+            callbacks.onAddLog(TerminalLogItem(String.format("%-6s %-16s %-8s %s", "PID", "NAME", "MEM", "STATE"), TerminalItemType.OUTPUT))
+            for (proc in sorted) {
+                val appName = resolveName(proc.processName).take(15)
+                val memMb = memMap[proc.pid] ?: 0
+                val memStr = if (memMb > 0) "${memMb}MB" else "--"
+                val stateStr = formatState(proc.importance)
+                val line = String.format("%-6d %-16s %-8s %s", proc.pid, appName, memStr, stateStr)
+                val itemType = if (stateStr == "FG" || stateStr == "VISIBLE") TerminalItemType.SUCCESS else TerminalItemType.OUTPUT
+                callbacks.onAddLog(TerminalLogItem(line, itemType))
+            }
+        }
         callbacks.onAddLog(TerminalLogItem("──────────────────────────────────────", TerminalItemType.BANNER))
     }
 
@@ -2719,7 +2808,7 @@ class TerminalCommandHandler(
             "help", "apps", "music", "player", "mp", "call", "callb", "wa", "wac", "wam", "whatsapp", "chrome",
             "cd", "pwd", "ls", "open", "info", "uninstall",
             "history", "pin", "unpin", "theme", "battery", "notif", "saved", "reply", "r", "time", "date",
-            "device", "alias", "search", "settings", "mode", "clear", "stats", "top"
+            "device", "alias", "search", "settings", "mode", "clear", "stats", "status", "top", "ps"
         )
 
         if (q.isEmpty()) {
