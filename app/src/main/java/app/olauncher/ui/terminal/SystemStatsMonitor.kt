@@ -18,7 +18,8 @@ data class SystemStats(
     val gpuPercent: Int,
     val ramPercent: Int,
     val usedRamMb: Long,
-    val totalRamMb: Long
+    val totalRamMb: Long,
+    val deviceUsage: String
 )
 
 class SystemStatsMonitor(
@@ -82,16 +83,105 @@ class SystemStatsMonitor(
         }
     }
 
+    private var lastUsageQueryTime: Long = 0L
+    private var cachedDeviceUsage: String = "--"
+
+    private fun isUsagePermissionGranted(): Boolean {
+        return try {
+            val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? android.app.AppOpsManager
+                ?: return false
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(
+                    android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    android.os.Process.myUid(),
+                    context.packageName
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                appOps.checkOpNoThrow(
+                    android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+                    android.os.Process.myUid(),
+                    context.packageName
+                )
+            }
+            mode == android.app.AppOpsManager.MODE_ALLOWED
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun sampleDeviceUsage(): String {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastUsageQueryTime < 15000L && cachedDeviceUsage != "--") {
+            return cachedDeviceUsage
+        }
+        lastUsageQueryTime = now
+
+        if (!isUsagePermissionGranted()) {
+            cachedDeviceUsage = "--"
+            return cachedDeviceUsage
+        }
+
+        try {
+            val calendar = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            val startTime = calendar.timeInMillis
+            val endTime = System.currentTimeMillis()
+
+            var timeSpent = 0L
+            try {
+                val eventLogWrapper = app.olauncher.helper.usageStats.EventLogWrapper(context)
+                timeSpent = eventLogWrapper.aggregateSimpleUsageStats(
+                    eventLogWrapper.aggregateForegroundStats(
+                        eventLogWrapper.getForegroundStatsByTimestamps(startTime, endTime)
+                    )
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "EventLogWrapper failed: ${e.message}")
+            }
+
+            if (timeSpent <= 0L) {
+                try {
+                    val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? android.app.usage.UsageStatsManager
+                    val stats = usm?.queryUsageStats(android.app.usage.UsageStatsManager.INTERVAL_DAILY, startTime, endTime)
+                    timeSpent = stats?.filter { it.lastTimeUsed >= startTime }?.sumOf { it.totalTimeInForeground } ?: 0L
+                } catch (e: Exception) {
+                    // Ignore
+                }
+            }
+
+            cachedDeviceUsage = when {
+                timeSpent <= 0L -> "<1m"
+                else -> {
+                    val totalMinutes = timeSpent / (1000 * 60)
+                    val hours = totalMinutes / 60
+                    val mins = totalMinutes % 60
+                    if (hours > 0) "${hours}h${mins}m" else "${mins}m"
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error calculating device usage: ${e.message}")
+            cachedDeviceUsage = "--"
+        }
+        return cachedDeviceUsage
+    }
+
     private fun sampleStats(): SystemStats {
         val ram = sampleRam()
         val cpu = sampleCpu()
         val gpu = sampleGpu()
+        val usage = sampleDeviceUsage()
         return SystemStats(
             cpuPercent = cpu,
             gpuPercent = gpu,
             ramPercent = ram.first,
             usedRamMb = ram.second,
-            totalRamMb = ram.third
+            totalRamMb = ram.third,
+            deviceUsage = usage
         )
     }
 

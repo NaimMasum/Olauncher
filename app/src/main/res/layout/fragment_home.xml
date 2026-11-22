@@ -271,7 +271,7 @@
                     android:textSize="11sp" />
             </LinearLayout>
 
-            <!-- Square Box for GPU, CPU, RAM Usage (left side of the time, moved away from clock) -->
+            <!-- Square Box for GPU, CPU, RAM & Device Usage (left side of the time, moved away from clock) -->
             <LinearLayout
                 android:id="@+id/llSystemStatsBox"
                 android:layout_width="wrap_content"
@@ -281,8 +281,8 @@
                 android:layout_marginEnd="20dp"
                 android:background="@drawable/bg_terminal_stats_box"
                 android:gravity="center"
-                android:minWidth="52dp"
-                android:minHeight="40dp"
+                android:minWidth="56dp"
+                android:minHeight="48dp"
                 android:orientation="vertical"
                 android:paddingHorizontal="6dp"
                 android:paddingVertical="3dp">
@@ -314,6 +314,16 @@
                     android:fontFamily="monospace"
                     android:includeFontPadding="false"
                     android:text="RAM --%"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvStatUsage"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:includeFontPadding="false"
+                    android:text="USE --"
                     android:textSize="9.5sp"
                     android:textStyle="bold" />
             </LinearLayout>

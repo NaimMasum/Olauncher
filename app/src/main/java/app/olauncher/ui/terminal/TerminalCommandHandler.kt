@@ -2440,7 +2440,33 @@ class TerminalCommandHandler(
         callbacks.onAddLog(TerminalLogItem("RAM Usage:   $ramPercent% ($usedRamMb MB / $totalRamMb MB)", TerminalItemType.OUTPUT))
         callbacks.onAddLog(TerminalLogItem("Free RAM:    $availRamMb MB available", TerminalItemType.SUCCESS))
         callbacks.onAddLog(TerminalLogItem("Low Memory:  ${if (memInfo.lowMemory) "YES (Warning)" else "No"}", if (memInfo.lowMemory) TerminalItemType.ERROR else TerminalItemType.OUTPUT))
-        callbacks.onAddLog(TerminalLogItem("HUD:         Top-left box shows live CPU, GPU & RAM", TerminalItemType.SUCCESS))
+
+        // Device Usage today
+        val deviceUsageStr = try {
+            val eventLogWrapper = app.olauncher.helper.usageStats.EventLogWrapper(context)
+            val cal = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            val timeSpent = eventLogWrapper.aggregateSimpleUsageStats(
+                eventLogWrapper.aggregateForegroundStats(
+                    eventLogWrapper.getForegroundStatsByTimestamps(cal.timeInMillis, System.currentTimeMillis())
+                )
+            )
+            val totalM = timeSpent / (1000 * 60)
+            val h = totalM / 60
+            val m = totalM % 60
+            if (h > 0) "${h}h ${m}m" else "${m}m"
+        } catch (e: Exception) {
+            "Permission needed (Usage Access)"
+        }
+        callbacks.onAddLog(TerminalLogItem("Device Usage: $deviceUsageStr (Today)", TerminalItemType.OUTPUT))
+        val uptimeHours = SystemClock.elapsedRealtime() / (1000 * 60 * 60)
+        val uptimeMins = (SystemClock.elapsedRealtime() / (1000 * 60)) % 60
+        callbacks.onAddLog(TerminalLogItem("Uptime:      ${uptimeHours}h ${uptimeMins}m (Since boot)", TerminalItemType.OUTPUT))
+        callbacks.onAddLog(TerminalLogItem("HUD:         Top box shows CPU, GPU, RAM & Device Usage", TerminalItemType.SUCCESS))
         callbacks.onAddLog(TerminalLogItem("──────────────────────────────────────", TerminalItemType.BANNER))
     }
 

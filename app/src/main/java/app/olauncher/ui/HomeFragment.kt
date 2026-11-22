@@ -1218,12 +1218,13 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             populateHomeScreen(true)
         }
 
-        // Top Bar: System Stats (CPU / GPU / RAM) Square Box on left of the time
+        // Top Bar: System Stats (CPU / GPU / RAM / Device Usage) Square Box on left of the time
         systemStatsMonitor = app.olauncher.ui.terminal.SystemStatsMonitor(requireContext(), activity?.window) { stats ->
             if (isAdded) {
                 binding.tvStatCpu?.text = "CPU ${stats.cpuPercent}%"
                 binding.tvStatGpu?.text = "GPU ${stats.gpuPercent}%"
                 binding.tvStatRam?.text = "RAM ${stats.ramPercent}%"
+                binding.tvStatUsage?.text = "USE ${stats.deviceUsage}"
             }
         }
         systemStatsMonitor?.start()
@@ -1365,6 +1366,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.tvStatCpu?.setTextColor(theme.accentColor)
         binding.tvStatGpu?.setTextColor(theme.promptColor)
         binding.tvStatRam?.setTextColor(theme.textColor)
+        binding.tvStatUsage?.setTextColor(theme.secondaryColor)
         binding.tvTerminalPrompt.text = terminalCommandHandler?.getPromptText() ?: "naim@android:$ "
         binding.etTerminalInput.setTextColor(theme.textColor)
         binding.etTerminalInput.setHintTextColor(theme.secondaryColor)
