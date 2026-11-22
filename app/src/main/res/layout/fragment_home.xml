@@ -243,86 +243,79 @@
             android:paddingHorizontal="4dp"
             android:paddingBottom="6dp">
 
-            <!-- Centered Header: System Stats Box + Clock Widget -->
             <LinearLayout
-                android:id="@+id/llTerminalHeaderCenter"
+                android:id="@+id/terminalClockWidget"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_centerInParent="true"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:gravity="center"
+                android:orientation="vertical">
 
-                <!-- Square Box for GPU, CPU, RAM Usage (left side of the time) -->
-                <LinearLayout
-                    android:id="@+id/llSystemStatsBox"
+                <TextClock
+                    android:id="@+id/tcTerminalClock"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="10dp"
-                    android:background="@drawable/bg_terminal_stats_box"
-                    android:gravity="center"
-                    android:minWidth="52dp"
-                    android:minHeight="40dp"
-                    android:orientation="vertical"
-                    android:paddingHorizontal="6dp"
-                    android:paddingVertical="3dp">
+                    android:fontFamily="monospace"
+                    android:format12Hour="hh:mm a"
+                    android:format24Hour="HH:mm"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/tvStatCpu"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
-                        android:includeFontPadding="false"
-                        android:text="CPU --%"
-                        android:textSize="9.5sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvStatGpu"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
-                        android:includeFontPadding="false"
-                        android:text="GPU --%"
-                        android:textSize="9.5sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvStatRam"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
-                        android:includeFontPadding="false"
-                        android:text="RAM --%"
-                        android:textSize="9.5sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/terminalClockWidget"
+                <TextClock
+                    android:id="@+id/tcTerminalDate"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:gravity="start|center_vertical"
-                    android:orientation="vertical">
+                    android:fontFamily="monospace"
+                    android:format12Hour="EEE, dd MMM yyyy"
+                    android:format24Hour="EEE, dd MMM yyyy"
+                    android:textSize="11sp" />
+            </LinearLayout>
 
-                    <TextClock
-                        android:id="@+id/tcTerminalClock"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
-                        android:format12Hour="hh:mm a"
-                        android:format24Hour="HH:mm"
-                        android:textSize="20sp"
-                        android:textStyle="bold" />
+            <!-- Square Box for GPU, CPU, RAM Usage (left side of the time, moved away from clock) -->
+            <LinearLayout
+                android:id="@+id/llSystemStatsBox"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_centerVertical="true"
+                android:layout_toStartOf="@id/terminalClockWidget"
+                android:layout_marginEnd="20dp"
+                android:background="@drawable/bg_terminal_stats_box"
+                android:gravity="center"
+                android:minWidth="52dp"
+                android:minHeight="40dp"
+                android:orientation="vertical"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="3dp">
 
-                    <TextClock
-                        android:id="@+id/tcTerminalDate"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
-                        android:format12Hour="EEE, dd MMM yyyy"
-                        android:format24Hour="EEE, dd MMM yyyy"
-                        android:textSize="11sp" />
-                </LinearLayout>
+                <TextView
+                    android:id="@+id/tvStatCpu"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:includeFontPadding="false"
+                    android:text="CPU --%"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvStatGpu"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:includeFontPadding="false"
+                    android:text="GPU --%"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvStatRam"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:includeFontPadding="false"
+                    android:text="RAM --%"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
             <TextView
