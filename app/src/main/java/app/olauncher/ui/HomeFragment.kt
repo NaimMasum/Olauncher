@@ -96,6 +96,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     private var isReceiverRegistered = false
     private var lastLoggedNotificationMsg: String? = null
     private var lastLoggedNotificationTime: Long = 0L
+    private var systemStatsMonitor: app.olauncher.ui.terminal.SystemStatsMonitor? = null
 
     // Debounce handler for suggestion refresh — prevents blocking UI on every keystroke
     private val suggestionDebounceHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -265,6 +266,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         if (prefs.showStatusBar) showStatusBar()
         else hideStatusBar()
         if (prefs.terminalMode) {
+            systemStatsMonitor?.start()
             binding.etTerminalInput.requestFocus()
             if (prefs.terminalKeyboardVisible) {
                 binding.etTerminalInput.showSoftInputOnFocus = false
@@ -274,6 +276,11 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 binding.etTerminalInput.showKeyboard()
             }
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        systemStatsMonitor?.stop()
     }
 
     override fun onClick(view: View) {
@@ -1211,6 +1218,20 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             populateHomeScreen(true)
         }
 
+        // Top Bar: System Stats (CPU / GPU / RAM) Square Box on left of the time
+        systemStatsMonitor = app.olauncher.ui.terminal.SystemStatsMonitor(requireContext(), activity?.window) { stats ->
+            if (isAdded) {
+                binding.tvStatCpu?.text = "CPU ${stats.cpuPercent}%"
+                binding.tvStatGpu?.text = "GPU ${stats.gpuPercent}%"
+                binding.tvStatRam?.text = "RAM ${stats.ramPercent}%"
+            }
+        }
+        systemStatsMonitor?.start()
+
+        binding.llSystemStatsBox?.setOnClickListener {
+            terminalCommandHandler?.execute("stats")
+        }
+
         fun updateKeyboardVisibility(visible: Boolean) {
             binding.includedKeyboard.llKeyboardRoot.visibility = if (visible) View.VISIBLE else View.GONE
             binding.btnToggleKeyboard.text = if (visible) "[KB]" else "[kb]"
@@ -1336,6 +1357,14 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.tcTerminalClock.setTextColor(theme.accentColor)
         binding.tcTerminalDate.setTextColor(theme.secondaryColor)
         binding.btnToggleMode.setTextColor(theme.promptColor)
+
+        // System Stats Box Theme Styling
+        val boxBg = binding.llSystemStatsBox?.background?.mutate() as? android.graphics.drawable.GradientDrawable
+        val strokeWidth = (1 * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        boxBg?.setStroke(strokeWidth, theme.secondaryColor)
+        binding.tvStatCpu?.setTextColor(theme.accentColor)
+        binding.tvStatGpu?.setTextColor(theme.promptColor)
+        binding.tvStatRam?.setTextColor(theme.textColor)
         binding.tvTerminalPrompt.text = terminalCommandHandler?.getPromptText() ?: "naim@android:$ "
         binding.etTerminalInput.setTextColor(theme.textColor)
         binding.etTerminalInput.setHintTextColor(theme.secondaryColor)
@@ -1612,6 +1641,8 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     }
 
     override fun onDestroyView() {
+        systemStatsMonitor?.stop()
+        systemStatsMonitor = null
         TerminalNotificationListenerService.liveNotificationCallback = null
         if (isReceiverRegistered) {
             try {

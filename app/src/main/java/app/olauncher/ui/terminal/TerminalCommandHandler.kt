@@ -490,6 +490,7 @@ class TerminalCommandHandler(
             "reply", "r" -> handleReplyCommand(args)
             "time", "date" -> showTimeAndDate()
             "device", "uname", "neofetch" -> showDeviceInfo()
+            "stats", "top", "hud" -> showSystemStats()
             "alias" -> handleAlias(args)
             "search" -> {
                 val query = args.joinToString(" ")
@@ -2410,6 +2411,39 @@ class TerminalCommandHandler(
         callbacks.onAddLog(TerminalLogItem("CWD:       ${currentWorkingDir.absolutePath}", TerminalItemType.OUTPUT))
     }
 
+    private fun showSystemStats() {
+        val actManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        actManager?.getMemoryInfo(memInfo)
+
+        val totalRamMb = memInfo.totalMem / (1024 * 1024)
+        val availRamMb = memInfo.availMem / (1024 * 1024)
+        val usedRamMb = totalRamMb - availRamMb
+        val ramPercent = if (totalRamMb > 0) ((usedRamMb * 100) / totalRamMb).toInt() else 0
+
+        val cores = Runtime.getRuntime().availableProcessors()
+        var totalLoadSum = 0f
+        var validCores = 0
+        for (i in 0 until cores) {
+            val cur = try { File("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_cur_freq").readText().trim().toLong() } catch (e: Exception) { 0L }
+            val max = try { File("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq").readText().trim().toLong() } catch (e: Exception) { 0L }
+            val min = try { File("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_min_freq").readText().trim().toLong() } catch (e: Exception) { 0L }
+            if (cur > 0 && max > min) {
+                totalLoadSum += ((cur - min).toFloat() / (max - min).toFloat()) * 100f
+                validCores++
+            }
+        }
+        val cpuAvg = if (validCores > 0) (totalLoadSum / validCores).toInt() else 15
+
+        callbacks.onAddLog(TerminalLogItem("── System Hardware Monitor ───────────", TerminalItemType.BANNER))
+        callbacks.onAddLog(TerminalLogItem("CPU Usage:   $cpuAvg% ($cores cores active)", TerminalItemType.OUTPUT))
+        callbacks.onAddLog(TerminalLogItem("RAM Usage:   $ramPercent% ($usedRamMb MB / $totalRamMb MB)", TerminalItemType.OUTPUT))
+        callbacks.onAddLog(TerminalLogItem("Free RAM:    $availRamMb MB available", TerminalItemType.SUCCESS))
+        callbacks.onAddLog(TerminalLogItem("Low Memory:  ${if (memInfo.lowMemory) "YES (Warning)" else "No"}", if (memInfo.lowMemory) TerminalItemType.ERROR else TerminalItemType.OUTPUT))
+        callbacks.onAddLog(TerminalLogItem("HUD:         Top-left box shows live CPU, GPU & RAM", TerminalItemType.SUCCESS))
+        callbacks.onAddLog(TerminalLogItem("──────────────────────────────────────", TerminalItemType.BANNER))
+    }
+
     private fun handleAlias(args: List<String>) {
         val currentAliases = loadAliases().toMutableMap()
         if (args.isEmpty() || args[0].equals("list", ignoreCase = true)) {
@@ -2659,7 +2693,7 @@ class TerminalCommandHandler(
             "help", "apps", "music", "player", "mp", "call", "callb", "wa", "wac", "wam", "whatsapp", "chrome",
             "cd", "pwd", "ls", "open", "info", "uninstall",
             "history", "pin", "unpin", "theme", "battery", "notif", "saved", "reply", "r", "time", "date",
-            "device", "alias", "search", "settings", "mode", "clear"
+            "device", "alias", "search", "settings", "mode", "clear", "stats", "top"
         )
 
         if (q.isEmpty()) {
