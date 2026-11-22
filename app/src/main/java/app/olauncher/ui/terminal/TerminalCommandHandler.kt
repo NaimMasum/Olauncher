@@ -1,6 +1,8 @@
 package app.olauncher.ui.terminal
 
 import android.app.ActivityManager
+import android.app.usage.UsageStats
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -2583,59 +2585,128 @@ class TerminalCommandHandler(
         result.add(TerminalLogItem("USE  [${renderGraphBar(usagePercent)}] ${usagePercent.toString().padStart(3)}%  ($deviceUsageStr / 8h)", TerminalItemType.ERROR))
         result.add(TerminalLogItem("Uptime: ${uptimeHours}h ${uptimeMins}m | Free: ${availRamMb}MB | LowMem: ${if (memInfo.lowMemory) "YES" else "No"}", TerminalItemType.SUCCESS))
 
-        // Running Processes Section
-        val runningProcesses = actManager?.runningAppProcesses ?: emptyList()
-        if (runningProcesses.isNotEmpty()) {
-            val pm = context.packageManager
-            val queryPids = runningProcesses.take(25).map { it.pid }.toIntArray()
-            val memMap = mutableMapOf<Int, Int>()
-            try {
-                val pMems = actManager?.getProcessMemoryInfo(queryPids) ?: emptyArray()
-                for (i in queryPids.indices) {
-                    if (i < pMems.size) {
-                        memMap[queryPids[i]] = pMems[i].totalPss / 1024
-                    }
-                }
+        // Running & Recent Apps Section
+        val pm = context.packageManager
+        val now = System.currentTimeMillis()
+        val ownPid = android.os.Process.myPid()
+        val ownMemMb = try {
+            val pMems = actManager?.getProcessMemoryInfo(intArrayOf(ownPid))
+            if (!pMems.isNullOrEmpty()) pMems[0].totalPss / 1024 else 0
+        } catch (e: Exception) { 0 }
+
+        // Query active services (e.g. music player, foreground services)
+        val activeServicePackages = try {
+            @Suppress("DEPRECATION")
+            actManager?.getRunningServices(30)?.map { it.service.packageName }?.toSet() ?: emptySet()
+        } catch (e: Exception) { emptySet() }
+
+        // Query usage stats for today
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+        val usageStats = try {
+            val cal = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            usm?.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, cal.timeInMillis, now)
+                ?.filter { it.lastTimeUsed > 0 && it.packageName != context.packageName }
+                ?.sortedByDescending { it.lastTimeUsed } ?: emptyList()
+        } catch (e: Exception) { emptyList() }
+
+        fun resolveName(pkg: String): String {
+            return try {
+                val ai = pm.getApplicationInfo(pkg, 0)
+                pm.getApplicationLabel(ai).toString()
             } catch (e: Exception) {
-                // Ignore memory lookup error
+                pkg.substringAfterLast(".").replaceFirstChar { it.uppercase() }
             }
+        }
 
-            fun resolveName(processName: String): String {
-                return try {
-                    val base = processName.substringBefore(":")
-                    val ai = pm.getApplicationInfo(base, 0)
-                    pm.getApplicationLabel(ai).toString()
-                } catch (e: Exception) {
-                    processName.substringAfterLast(".").replaceFirstChar { it.uppercase() }
-                }
+        fun formatTimeAgo(ts: Long): String {
+            val diff = now - ts
+            if (diff < 30_000L) return "Active"
+            val mins = diff / (60 * 1000L)
+            if (mins < 60) return "${mins}m ago"
+            val hours = mins / 60
+            if (hours < 24) return "${hours}h ago"
+            return "${hours / 24}d ago"
+        }
+
+        fun formatDuration(ms: Long): String {
+            if (ms <= 0L) return "--"
+            val totalM = ms / (60 * 1000L)
+            val h = totalM / 60
+            val m = totalM % 60
+            return if (h > 0) "${h}h ${m}m" else "${m}m"
+        }
+
+        data class ProcessRow(
+            val name: String,
+            val state: String,
+            val timeUsed: String,
+            val lastActive: String,
+            val isHighlight: Boolean
+        )
+
+        val rows = mutableListOf<ProcessRow>()
+        // 1. Own Launcher Process (PID & real PSS memory)
+        val ownMemStr = if (ownMemMb > 0) "FG(${ownMemMb}M)" else "FG"
+        rows.add(ProcessRow(
+            name = "term_lunch",
+            state = ownMemStr,
+            timeUsed = "--",
+            lastActive = "Active",
+            isHighlight = true
+        ))
+
+        // 2. Recent & Active Apps from UsageStats
+        val seenPackages = mutableSetOf(context.packageName)
+        for (u in usageStats) {
+            if (seenPackages.contains(u.packageName)) continue
+            seenPackages.add(u.packageName)
+            val appName = resolveName(u.packageName)
+            val isSvc = activeServicePackages.contains(u.packageName)
+            val diff = now - u.lastTimeUsed
+            val stateStr = when {
+                isSvc -> "FG-SVC"
+                diff < 60_000L -> "ACTIVE"
+                diff < 5 * 60_000L -> "RECENT"
+                else -> "CACHED"
             }
+            rows.add(ProcessRow(
+                name = appName,
+                state = stateStr,
+                timeUsed = formatDuration(u.totalTimeInForeground),
+                lastActive = formatTimeAgo(u.lastTimeUsed),
+                isHighlight = stateStr == "ACTIVE" || stateStr == "FG-SVC"
+            ))
+            if (rows.size >= 10) break
+        }
 
-            fun formatState(importance: Int): String {
-                return when {
-                    importance <= 100 -> "FG"
-                    importance <= 125 -> "FG-SVC"
-                    importance <= 200 -> "VISIBLE"
-                    importance <= 300 -> "SVC"
-                    else -> "BG"
-                }
+        // 3. Fallback to runningAppProcesses if usageStats was empty
+        if (rows.size <= 1) {
+            val runningProcesses = actManager?.runningAppProcesses ?: emptyList()
+            for (proc in runningProcesses) {
+                if (proc.processName == context.packageName) continue
+                val name = resolveName(proc.processName)
+                rows.add(ProcessRow(
+                    name = name,
+                    state = if (proc.importance <= 100) "FG" else "BG",
+                    timeUsed = "--",
+                    lastActive = "Active",
+                    isHighlight = proc.importance <= 100
+                ))
+                if (rows.size >= 10) break
             }
+        }
 
-            val sorted = runningProcesses.sortedWith(
-                compareBy<ActivityManager.RunningAppProcessInfo> { it.importance }
-                    .thenByDescending { memMap[it.pid] ?: 0 }
-            ).take(10)
-
-            result.add(TerminalLogItem("── Running Processes (${runningProcesses.size} active) ─────────", TerminalItemType.BANNER))
-            result.add(TerminalLogItem(String.format("%-6s %-16s %-8s %s", "PID", "NAME", "MEM", "STATE"), TerminalItemType.OUTPUT))
-            for (proc in sorted) {
-                val appName = resolveName(proc.processName).take(15)
-                val memMb = memMap[proc.pid] ?: 0
-                val memStr = if (memMb > 0) "${memMb}MB" else "--"
-                val stateStr = formatState(proc.importance)
-                val line = String.format("%-6d %-16s %-8s %s", proc.pid, appName, memStr, stateStr)
-                val itemType = if (stateStr == "FG" || stateStr == "VISIBLE") TerminalItemType.SUCCESS else TerminalItemType.OUTPUT
-                result.add(TerminalLogItem(line, itemType))
-            }
+        result.add(TerminalLogItem("── Active & Recent Processes (${rows.size}) ─────────", TerminalItemType.BANNER))
+        result.add(TerminalLogItem(String.format("%-13s %-9s %-8s %s", "NAME", "STATE", "USED", "ACTIVE"), TerminalItemType.OUTPUT))
+        for (row in rows) {
+            val line = String.format("%-13s %-9s %-8s %s", row.name.take(12), row.state.take(9), row.timeUsed.take(7), row.lastActive)
+            val itemType = if (row.isHighlight) TerminalItemType.SUCCESS else TerminalItemType.OUTPUT
+            result.add(TerminalLogItem(line, itemType))
         }
         if (isLive) {
             result.add(TerminalLogItem("[LIVE • 1.2s refresh • Press ESC or type 'q' to exit]", TerminalItemType.BANNER))
