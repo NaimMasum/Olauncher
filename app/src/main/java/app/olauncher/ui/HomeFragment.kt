@@ -1389,10 +1389,11 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.pbStatRam?.progressTintList = android.content.res.ColorStateList.valueOf(theme.textColor)
         binding.pbStatRam?.progressBackgroundTintList = trackCsl
 
-        binding.tvLabelUsage?.setTextColor(theme.secondaryColor)
-        binding.tvStatUsage?.setTextColor(theme.secondaryColor)
-        binding.pbStatUsage?.progressTintList = android.content.res.ColorStateList.valueOf(theme.secondaryColor)
-        binding.pbStatUsage?.progressBackgroundTintList = trackCsl
+        binding.tvLabelUsage?.setTextColor(theme.errorColor)
+        binding.tvStatUsage?.setTextColor(theme.errorColor)
+        binding.pbStatUsage?.progressTintList = android.content.res.ColorStateList.valueOf(theme.errorColor)
+        val redTrackColor = (theme.errorColor and 0x00FFFFFF) or (0x33 shl 24)
+        binding.pbStatUsage?.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(redTrackColor)
         binding.tvTerminalPrompt.text = terminalCommandHandler?.getPromptText() ?: "naim@android:$ "
         binding.etTerminalInput.setTextColor(theme.textColor)
         binding.etTerminalInput.setHintTextColor(theme.secondaryColor)
