@@ -31,6 +31,19 @@ class TerminalLogAdapter(
         notifyItemRangeInserted(startPos, newItems.size)
     }
 
+    fun updateLiveBlock(startIndex: Int, newItems: List<TerminalLogItem>) {
+        if (startIndex in 0..items.size) {
+            val toRemove = items.size - startIndex
+            for (i in 0 until toRemove) {
+                items.removeAt(items.size - 1)
+            }
+            items.addAll(newItems)
+            notifyDataSetChanged()
+        } else {
+            addItems(newItems)
+        }
+    }
+
     fun clear() {
         val count = items.size
         items.clear()

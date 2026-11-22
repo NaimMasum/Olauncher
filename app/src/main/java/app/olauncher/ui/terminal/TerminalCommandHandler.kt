@@ -43,13 +43,15 @@ import java.io.File
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.Executors
 
 class TerminalCommandHandler(
     private val context: Context,
@@ -72,6 +74,9 @@ class TerminalCommandHandler(
         fun onRequestStoragePermission()
         fun onOpenMusicPlayer()
         fun onSelectMusicFolder()
+        fun onAddLogs(items: List<TerminalLogItem>)
+        fun onUpdateLiveLog(startIndex: Int, items: List<TerminalLogItem>)
+        fun getCurrentLogCount(): Int
     }
 
     private var currentWorkingDir: File = getDefaultDirectory()
@@ -182,6 +187,10 @@ class TerminalCommandHandler(
     }
 
     fun sendCtrlC() {
+        if (isLiveStatsActive) {
+            stopLiveStats()
+            return
+        }
         if (currentProcess != null) {
             try {
                 currentProcess?.destroyForcibly()
@@ -376,6 +385,7 @@ class TerminalCommandHandler(
     }
 
     fun destroy() {
+        stopLiveStats()
         currentProcess?.destroyForcibly()
         currentProcess = null
     }
@@ -427,6 +437,20 @@ class TerminalCommandHandler(
     fun execute(rawInput: String) {
         val input = rawInput.trim()
         if (input.isEmpty()) return
+
+        if (isLiveStatsActive) {
+            if (input.equals("q", ignoreCase = true) ||
+                input.equals("quit", ignoreCase = true) ||
+                input.equals("exit", ignoreCase = true) ||
+                input.equals("esc", ignoreCase = true) ||
+                input.equals("stop", ignoreCase = true) ||
+                input.equals(":q", ignoreCase = true)
+            ) {
+                stopLiveStats()
+                return
+            }
+            stopLiveStats()
+        }
 
         // Invalidate suggestion cache on command execution
         lastSuggestionQuery = null
@@ -490,7 +514,7 @@ class TerminalCommandHandler(
             "reply", "r" -> handleReplyCommand(args)
             "time", "date" -> showTimeAndDate()
             "device", "uname", "neofetch" -> showDeviceInfo()
-            "stats", "status", "top", "hud", "ps" -> showSystemStats()
+            "stats", "status", "top", "hud", "ps" -> handleSystemStatsCommand(args)
             "alias" -> handleAlias(args)
             "search" -> {
                 val query = args.joinToString(" ")
@@ -2418,7 +2442,63 @@ class TerminalCommandHandler(
         return "█".repeat(filled) + "░".repeat(empty)
     }
 
-    private fun showSystemStats() {
+    private var liveStatsScheduler: ScheduledExecutorService? = null
+    @Volatile private var isLiveStatsActive: Boolean = false
+    private var liveStatsStartIndex: Int = -1
+
+    fun isLiveStatsRunning(): Boolean = isLiveStatsActive
+
+    fun stopLiveStats() {
+        if (!isLiveStatsActive) return
+        isLiveStatsActive = false
+        try {
+            liveStatsScheduler?.shutdownNow()
+            liveStatsScheduler = null
+        } catch (e: Exception) {
+            // Ignore
+        }
+        liveStatsStartIndex = -1
+        callbacks.onRunningStateChanged(false)
+        callbacks.onAddLog(TerminalLogItem("[Live status ended. Press 'status' to restart]", TerminalItemType.OUTPUT))
+    }
+
+    fun startLiveStats() {
+        stopLiveStats()
+        isLiveStatsActive = true
+        callbacks.onRunningStateChanged(true)
+
+        liveStatsStartIndex = callbacks.getCurrentLogCount()
+        val initialItems = buildSystemStatsItems(isLive = true)
+        callbacks.onAddLogs(initialItems)
+
+        liveStatsScheduler = Executors.newSingleThreadScheduledExecutor().apply {
+            scheduleWithFixedDelay({
+                if (!isLiveStatsActive) return@scheduleWithFixedDelay
+                try {
+                    val updatedItems = buildSystemStatsItems(isLive = true)
+                    mainHandler.post {
+                        if (isLiveStatsActive && liveStatsStartIndex >= 0) {
+                            callbacks.onUpdateLiveLog(liveStatsStartIndex, updatedItems)
+                        }
+                    }
+                } catch (e: Exception) {
+                    // Ignore
+                }
+            }, 1200L, 1200L, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun handleSystemStatsCommand(args: List<String>) {
+        if (args.contains("once") || args.contains("-1") || args.contains("static")) {
+            val items = buildSystemStatsItems(isLive = false)
+            callbacks.onAddLogs(items)
+        } else {
+            startLiveStats()
+        }
+    }
+
+    private fun buildSystemStatsItems(isLive: Boolean = true): List<TerminalLogItem> {
+        val result = mutableListOf<TerminalLogItem>()
         val actManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memInfo = ActivityManager.MemoryInfo()
         actManager?.getMemoryInfo(memInfo)
@@ -2495,12 +2575,13 @@ class TerminalCommandHandler(
         val uptimeMins = (SystemClock.elapsedRealtime() / (1000 * 60)) % 60
 
         // Visual Graphs Section
-        callbacks.onAddLog(TerminalLogItem("── System Status & Resource Graph ────", TerminalItemType.BANNER))
-        callbacks.onAddLog(TerminalLogItem("CPU  [${renderGraphBar(cpuAvg)}] ${cpuAvg.toString().padStart(3)}%  ($cores Cores)", TerminalItemType.OUTPUT))
-        callbacks.onAddLog(TerminalLogItem("GPU  [${renderGraphBar(gpuPercent)}] ${gpuPercent.toString().padStart(3)}%  (3D Engine)", TerminalItemType.OUTPUT))
-        callbacks.onAddLog(TerminalLogItem("RAM  [${renderGraphBar(ramPercent)}] ${ramPercent.toString().padStart(3)}%  ($usedRamMb MB / $totalRamMb MB)", TerminalItemType.OUTPUT))
-        callbacks.onAddLog(TerminalLogItem("USE  [${renderGraphBar(usagePercent)}] ${usagePercent.toString().padStart(3)}%  ($deviceUsageStr / 8h)", TerminalItemType.ERROR))
-        callbacks.onAddLog(TerminalLogItem("Uptime: ${uptimeHours}h ${uptimeMins}m | Free: ${availRamMb}MB | LowMem: ${if (memInfo.lowMemory) "YES" else "No"}", TerminalItemType.SUCCESS))
+        val title = if (isLive) "── Live Resource Monitor [LIVE] ─────" else "── System Status & Resource Graph ────"
+        result.add(TerminalLogItem(title, TerminalItemType.BANNER))
+        result.add(TerminalLogItem("CPU  [${renderGraphBar(cpuAvg)}] ${cpuAvg.toString().padStart(3)}%  ($cores Cores)", TerminalItemType.OUTPUT))
+        result.add(TerminalLogItem("GPU  [${renderGraphBar(gpuPercent)}] ${gpuPercent.toString().padStart(3)}%  (3D Engine)", TerminalItemType.OUTPUT))
+        result.add(TerminalLogItem("RAM  [${renderGraphBar(ramPercent)}] ${ramPercent.toString().padStart(3)}%  ($usedRamMb MB / $totalRamMb MB)", TerminalItemType.OUTPUT))
+        result.add(TerminalLogItem("USE  [${renderGraphBar(usagePercent)}] ${usagePercent.toString().padStart(3)}%  ($deviceUsageStr / 8h)", TerminalItemType.ERROR))
+        result.add(TerminalLogItem("Uptime: ${uptimeHours}h ${uptimeMins}m | Free: ${availRamMb}MB | LowMem: ${if (memInfo.lowMemory) "YES" else "No"}", TerminalItemType.SUCCESS))
 
         // Running Processes Section
         val runningProcesses = actManager?.runningAppProcesses ?: emptyList()
@@ -2544,8 +2625,8 @@ class TerminalCommandHandler(
                     .thenByDescending { memMap[it.pid] ?: 0 }
             ).take(10)
 
-            callbacks.onAddLog(TerminalLogItem("── Running Processes (${runningProcesses.size} active) ─────────", TerminalItemType.BANNER))
-            callbacks.onAddLog(TerminalLogItem(String.format("%-6s %-16s %-8s %s", "PID", "NAME", "MEM", "STATE"), TerminalItemType.OUTPUT))
+            result.add(TerminalLogItem("── Running Processes (${runningProcesses.size} active) ─────────", TerminalItemType.BANNER))
+            result.add(TerminalLogItem(String.format("%-6s %-16s %-8s %s", "PID", "NAME", "MEM", "STATE"), TerminalItemType.OUTPUT))
             for (proc in sorted) {
                 val appName = resolveName(proc.processName).take(15)
                 val memMb = memMap[proc.pid] ?: 0
@@ -2553,10 +2634,14 @@ class TerminalCommandHandler(
                 val stateStr = formatState(proc.importance)
                 val line = String.format("%-6d %-16s %-8s %s", proc.pid, appName, memStr, stateStr)
                 val itemType = if (stateStr == "FG" || stateStr == "VISIBLE") TerminalItemType.SUCCESS else TerminalItemType.OUTPUT
-                callbacks.onAddLog(TerminalLogItem(line, itemType))
+                result.add(TerminalLogItem(line, itemType))
             }
         }
-        callbacks.onAddLog(TerminalLogItem("──────────────────────────────────────", TerminalItemType.BANNER))
+        if (isLive) {
+            result.add(TerminalLogItem("[LIVE • 1.2s refresh • Press ESC or type 'q' to exit]", TerminalItemType.BANNER))
+        }
+        result.add(TerminalLogItem("──────────────────────────────────────", TerminalItemType.BANNER))
+        return result
     }
 
     private fun handleAlias(args: List<String>) {

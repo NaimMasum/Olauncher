@@ -281,6 +281,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     override fun onPause() {
         super.onPause()
         systemStatsMonitor?.stop()
+        terminalCommandHandler?.stopLiveStats()
     }
 
     override fun onClick(view: View) {
@@ -958,7 +959,11 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 viewModel.selectedApp(app, Constants.FLAG_LAUNCH_APP)
             },
             onItemClicked = { text ->
-                binding.etTerminalInput.append(text)
+                if (terminalCommandHandler?.isLiveStatsRunning() == true && text.contains("Press ESC", ignoreCase = true)) {
+                    terminalCommandHandler?.stopLiveStats()
+                } else {
+                    binding.etTerminalInput.append(text)
+                }
             },
             onNotificationReplyRequested = { notifId ->
                 binding.etTerminalInput.setText("r $notifId ")
@@ -1002,6 +1007,23 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                         terminalLogAdapter?.addItem(item)
                         binding.rvTerminalLog.scrollToPosition(terminalLogAdapter?.itemCount?.minus(1) ?: 0)
                     }
+                }
+
+                override fun onAddLogs(items: List<TerminalLogItem>) {
+                    requireActivity().runOnUiThread {
+                        terminalLogAdapter?.addItems(items)
+                        binding.rvTerminalLog.scrollToPosition(terminalLogAdapter?.itemCount?.minus(1) ?: 0)
+                    }
+                }
+
+                override fun onUpdateLiveLog(startIndex: Int, items: List<TerminalLogItem>) {
+                    requireActivity().runOnUiThread {
+                        terminalLogAdapter?.updateLiveBlock(startIndex, items)
+                    }
+                }
+
+                override fun getCurrentLogCount(): Int {
+                    return terminalLogAdapter?.itemCount ?: 0
                 }
 
                 override fun onClearLogs() {
@@ -1199,13 +1221,17 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 binding.etTerminalInput.setSelection(pos)
             },
             onEscPressed = {
-                val mpRoot = binding.includedMusicPlayer?.llMusicPlayerRoot
-                if (mpRoot != null && mpRoot.visibility == View.VISIBLE) {
-                    mpRoot.visibility = View.GONE
-                    terminalLogAdapter?.addItem(TerminalLogItem("♫ Music playing in background. Type 'music' to return.", TerminalItemType.BANNER))
-                    binding.rvTerminalLog.scrollToPosition(terminalLogAdapter?.itemCount?.minus(1) ?: 0)
+                if (terminalCommandHandler?.isLiveStatsRunning() == true) {
+                    terminalCommandHandler?.stopLiveStats()
                 } else {
-                    binding.etTerminalInput.setText("")
+                    val mpRoot = binding.includedMusicPlayer?.llMusicPlayerRoot
+                    if (mpRoot != null && mpRoot.visibility == View.VISIBLE) {
+                        mpRoot.visibility = View.GONE
+                        terminalLogAdapter?.addItem(TerminalLogItem("♫ Music playing in background. Type 'music' to return.", TerminalItemType.BANNER))
+                        binding.rvTerminalLog.scrollToPosition(terminalLogAdapter?.itemCount?.minus(1) ?: 0)
+                    } else {
+                        binding.etTerminalInput.setText("")
+                    }
                 }
             }
         )
