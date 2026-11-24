@@ -24,57 +24,84 @@ AF stands for Ad-Free! :D
 
 # 💻 term_lunch | Terminal Minimal Launcher
 
-**term_lunch** is an advanced terminal-enhanced edition of Olauncher, blending ultra-minimalist Android navigation with a real native command-line interface.
+**term_lunch** is an advanced terminal-enhanced edition of Olauncher, blending ultra-minimalist Android navigation with a real native command-line interface, live resource monitoring, cyber animations, and fast keyboard bindings.
+
+<p align="center">
+  <img src="docs/screenshots/terminal_launcher.png" width="30%" alt="Terminal Launcher Home" />
+  <img src="docs/screenshots/terminal_status.png" width="30%" alt="Live System Status & Processes" />
+  <img src="docs/screenshots/terminal_music.png" width="30%" alt="Terminal Music Player" />
+</p>
 
 ## 🚀 Key Features
 
-### 1. Dual Mode Switching (GUI ⇄ CLI)
-- **Minimal GUI**: Clean text-based app launcher with quick swipe gestures.
-- **Native Shell CLI**: Real Linux shell environment (`/system/bin/sh`) built right into your home screen.
-- Toggle between modes seamlessly using header quick buttons (**G** / **C**) or typing `mode gui` / `mode cli`.
+### 1. ⚡ Live Hacker Animation (`hackanim`)
+- **Cinema-Grade Cyber Intrusion HUD**: Experience high-tech Hollywood-style live hacking animations directly on your terminal home screen.
+- **Multiple Visual Modes**:
+  - `hackanim`: Full cyber breach console with live payload injection, spinning breach status, memory hex dumps, and rotating intrusion logs.
+  - `hackanim matrix` (or `matrix` / `cmatrix`): Cascading digital rain with randomized matrix characters.
+  - `hackanim brute`: Cryptographic key cracking stream with mutating hashes and speed meters.
+- **Instant Exit**: Exit cleanly at any time by pressing **`ESC`**, **`Ctrl + C`**, or typing **`q`** / **`exit`**.
 
-### 2. Live In-Terminal Notification Feed
-- **Vibrant Color Badging**: Notifications appear directly in your terminal log with stylized timestamps, warm icons, and distinct brand/neon colors:
-  - 🟢 **WhatsApp** (`#25D366`)
-  - 🔴 **YouTube** (`#FF5252`)
-  - 🔵 **Telegram** (`#29B6F6`)
-  - 🔷 **Messages** (`#00E5FF`)
-  - 🟣 **Discord** (`#7C4DFF`)
-  - 🌸 **Instagram** (`#FF4081`)
-  - ⚡ *...and a dynamic 12-color cyber palette for all other apps!*
-- **Interactive Tap-to-Launch**: Tapping any notification line in the terminal instantly opens the corresponding application.
-- **Commands**:
-  - `notif history` — View recent notification history in full color.
-  - `notif test` — Test terminal notification rendering.
+### 2. ⌨️ Keycap Quick-Launch App Bindings
+- **Hold-to-Launch**: Bind any key on your keyboard to instantly launch an application by holding the key down (~350ms):
+  - `keycap set <key> <app>` (e.g. `keycap set f facebook`, `keycap set c chrome`)
+  - `keycap list` — List all active bindings
+  - `keycap unset <key>` — Remove a key binding
+  - `keycap clear` — Clear all bindings
+- Normal typing remains instant with zero latency; holding down deletes the typed character, triggers haptic feedback, and launches the app immediately.
 
-### 3. Detailed Battery & Hardware Metrics
-- Run `battery` to view instant hardware statistics:
-  - Percentage & visual charging indicator
-  - Battery Health (Good, Overheat, Dead, Over Voltage)
-  - Real-time temperature (°C)
-  - Voltage (mV)
-  - Power source (AC, USB, Wireless)
+### 3. 📊 Real-Time System Stats HUD & Process Monitor
+- **Top Bar System Monitor**: Live CPU %, GPU %, RAM %, and today's total Screen Time displayed right next to the clock.
+- **Interactive `status` / `stats` Command**:
+  - Visual resource bars for CPU load, GPU 3D engine, RAM allocation, and screen time limit.
+  - Real-time Running Processes table querying active foreground apps, services, and today's screen time.
+  - Refresh updates live every 1.2s; exit seamlessly with **`ESC`** or **`q`**.
 
-### 4. 24 Diverse Terminal Themes
+### 4. ♫ In-Terminal Music Player (`music` / `mp`)
+- Full interactive audio player rendered directly inside the terminal interface.
+- Play, pause, next/prev track, interactive seek slider, queue list, shuffle, and repeat modes.
+- Supports background playback via Musicolet or standalone audio backend.
+
+### 5. ⌨️ Custom Terminal Keyboard & Adaptive Gboard Insets
+- **Built-in Hacker Keyboard**: Fast haptic keys with dedicated `ESC`, `CTRL`, `TAB`, repeating arrow keys (`▲`, `▼`, `◀`, `▶`), `|`, `~`, and tap-and-hold symbols.
+- **Gboard Inset Following**: Seamlessly lifts the terminal input and suggestion row above Gboard / system soft keyboards using dynamic WindowInsets (`adjustResize`).
+
+### 6. 🔔 Live In-Terminal Notification Center & Quick Reply
+- **Color-Coded Badging**: Live notification feed with distinctive brand neon colors (WhatsApp, YouTube, Telegram, Messages, Discord, Instagram).
+- **In-Terminal Quick Reply**: Reply to incoming messages directly without opening apps:
+  - `reply <message>` (or `r <msg>`) — Quick reply to latest incoming message.
+  - `reply <id> <message>` — Reply to a specific notification by ID.
+  - `saved [n]` — View persistent notification archive.
+
+### 7. 🎨 24 Diverse Terminal Themes
 - Full theme suite with instant hot-reloading:
-  - Hacker (Matrix Green), Dracula, Monokai, Cyberpunk, Nord, Gruvbox, Synthwave, Tokyo Night, Solarized Dark/Light, One Dark, Retro Amber, Ocean, and more.
-- Accessible via **Settings → Terminal Theme** (scrollable selection dialog) or `theme <name>` command.
+  - Hacker (Matrix Green), Cyberpunk, Dracula, Synthwave, Tokyo Night, Nord, Gruvbox, Solarized Dark/Light, One Dark, Retro Amber, Ocean, and more.
+  - Accessible via `theme <name>` command or Settings.
 
-### 5. Quick Action Command Suite
+### 8. 🛠️ Command Reference Guide
 | Command | Description | Example |
 | :--- | :--- | :--- |
-| `call <name/number>` | Place phone call directly | `call Mom` |
-| `whatsapp <name/number>` | Launch WhatsApp chat | `whatsapp Alex` |
-| `apps` | List all installed applications | `apps` |
-| `open <app>` | Launch an application by name | `open Chrome` |
-| `theme <name>` | Switch terminal theme | `theme cyberpunk` |
-| `battery` | Display detailed battery metrics | `battery` |
-| `notif history` | Show notification history feed | `notif history` |
-| `mode <gui\|cli>` | Switch launcher interface mode | `mode gui` |
-| `help` | Display terminal help manual | `help` |
-| `clear` | Clear terminal log output | `clear` |
+| `hackanim [mode]` | Live hacker animation (cyber, matrix, brute). Exit on `ESC` | `hackanim matrix` |
+| `keycap set <k> <app>` | Assign keyboard key to launch app on hold | `keycap set f facebook` |
+| `stats`, `status` | Real-time CPU, GPU, RAM & running processes | `status` |
+| `music [cmd]` | In-terminal interactive music player | `music` |
+| `call <name\|num>` | Place phone call directly | `call Mom` |
+| `callb <name\|num>` | Call via Brilliant Connect | `callb Sam` |
+| `wa call <name>` | Start WhatsApp voice call | `wa call Alex` |
+| `wa msg <name> <msg>` | Send WhatsApp message directly | `wa msg Alex Hello` |
+| `reply <msg>`, `r <msg>`| Quick reply to notification | `r On my way!` |
+| `pin <app>` | Pin app to quick suggestion bar | `pin Chrome` |
+| `apps [query]` | List all installed applications | `apps note` |
+| `open <app>` | Launch an application by name | `open Camera` |
+| `chrome <url>` | Open URL in Google Chrome | `chrome github.com` |
+| `theme <name>` | Switch terminal color theme | `theme cyberpunk` |
+| `battery` | Display detailed battery hardware metrics | `battery` |
+| `device`, `uname` | Hardware specifications & system info | `device` |
+| `mode <gui\|cli>` | Switch between Terminal and GUI mode | `mode gui` |
+| `help` | Full terminal manual and shortcut guide | `help` |
+| `clear`, `cls` | Clear terminal log output | `clear` |
 
-##
+---
 
 License: [GNU GPLv3](https://www.gnu.org/licenses/gpl-3.0.en.html)
 

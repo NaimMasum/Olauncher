@@ -193,6 +193,10 @@ class TerminalCommandHandler(
             stopLiveStats()
             return
         }
+        if (isHackAnimActive) {
+            stopHackAnim()
+            return
+        }
         if (currentProcess != null) {
             try {
                 currentProcess?.destroyForcibly()
@@ -388,6 +392,7 @@ class TerminalCommandHandler(
 
     fun destroy() {
         stopLiveStats()
+        stopHackAnim()
         currentProcess?.destroyForcibly()
         currentProcess = null
     }
@@ -454,6 +459,20 @@ class TerminalCommandHandler(
             stopLiveStats()
         }
 
+        if (isHackAnimActive) {
+            if (input.equals("q", ignoreCase = true) ||
+                input.equals("quit", ignoreCase = true) ||
+                input.equals("exit", ignoreCase = true) ||
+                input.equals("esc", ignoreCase = true) ||
+                input.equals("stop", ignoreCase = true) ||
+                input.equals(":q", ignoreCase = true)
+            ) {
+                stopHackAnim()
+                return
+            }
+            stopHackAnim()
+        }
+
         // Invalidate suggestion cache on command execution
         lastSuggestionQuery = null
         lastSuggestions = emptyList()
@@ -517,6 +536,7 @@ class TerminalCommandHandler(
             "time", "date" -> showTimeAndDate()
             "device", "uname", "neofetch" -> showDeviceInfo()
             "stats", "status", "top", "hud", "ps" -> handleSystemStatsCommand(args)
+            "hackanim", "hack", "matrix", "cmatrix", "hollywood" -> handleHackAnimCommand(if (command == "matrix" || command == "cmatrix") listOf("matrix") + args else args)
             "alias" -> handleAlias(args)
             "keycap" -> handleKeycapCommand(args)
             "search" -> {
@@ -1829,6 +1849,7 @@ class TerminalCommandHandler(
             "  music [cmd]     : Terminal Music Player (play, pause, next, prev, list, folder, loop, shuffle)",
             "  chrome [url]    : Open URL in Chrome (e.g. 'chrome open facebook.com')",
             "  keycap [cmd]    : Assign keyboard key to app on hold (e.g. 'keycap set f facebook')",
+            "  hackanim [mode] : Live hacker animation & Matrix stream (exit with ESC or 'q')",
             "",
             "Networking & Internet:",
             "  ping <host> [n] : Ping host with latency metrics (e.g. 'ping google.com')",
@@ -2717,6 +2738,213 @@ class TerminalCommandHandler(
         return result
     }
 
+    private var hackAnimScheduler: ScheduledExecutorService? = null
+    @Volatile private var isHackAnimActive: Boolean = false
+    private var hackAnimStartIndex: Int = -1
+    private var hackAnimFrame: Int = 0
+    private var hackAnimMode: String = "cyber"
+
+    fun isHackAnimRunning(): Boolean = isHackAnimActive
+
+    fun stopHackAnim() {
+        if (!isHackAnimActive) return
+        isHackAnimActive = false
+        try {
+            hackAnimScheduler?.shutdownNow()
+            hackAnimScheduler = null
+        } catch (e: Exception) {
+            // Ignore
+        }
+        hackAnimStartIndex = -1
+        hackAnimFrame = 0
+        callbacks.onRunningStateChanged(false)
+        callbacks.onAddLog(TerminalLogItem("[Hacking sequence terminated. Press 'hackanim' to restart]", TerminalItemType.OUTPUT))
+    }
+
+    fun startHackAnim(mode: String = "cyber") {
+        stopLiveStats()
+        stopHackAnim()
+        isHackAnimActive = true
+        hackAnimMode = mode
+        hackAnimFrame = 0
+        callbacks.onRunningStateChanged(true)
+
+        hackAnimStartIndex = callbacks.getCurrentLogCount()
+        val initialItems = buildHackAnimItems()
+        callbacks.onAddLogs(initialItems)
+
+        hackAnimScheduler = Executors.newSingleThreadScheduledExecutor().apply {
+            scheduleWithFixedDelay({
+                if (!isHackAnimActive) return@scheduleWithFixedDelay
+                try {
+                    hackAnimFrame++
+                    val updatedItems = buildHackAnimItems()
+                    mainHandler.post {
+                        if (isHackAnimActive && hackAnimStartIndex >= 0) {
+                            callbacks.onUpdateLiveLog(hackAnimStartIndex, updatedItems)
+                        }
+                    }
+                } catch (e: Exception) {
+                    // Ignore
+                }
+            }, 150L, 150L, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun handleHackAnimCommand(args: List<String>) {
+        if (args.isNotEmpty()) {
+            when (args[0].lowercase()) {
+                "matrix", "rain", "cmatrix" -> startHackAnim("matrix")
+                "brute", "crack", "hash" -> startHackAnim("brute")
+                "stop", "quit", "exit" -> stopHackAnim()
+                "help", "?" -> {
+                    callbacks.onAddLog(TerminalLogItem("HackAnim - Cyber Intrusion Live Animation:", TerminalItemType.SUCCESS))
+                    callbacks.onAddLog(TerminalLogItem("  hackanim         : Launch full cyber intrusion HUD", TerminalItemType.OUTPUT))
+                    callbacks.onAddLog(TerminalLogItem("  hackanim matrix  : Matrix cascading digital rain", TerminalItemType.OUTPUT))
+                    callbacks.onAddLog(TerminalLogItem("  hackanim brute   : Cryptographic key brute-force stream", TerminalItemType.OUTPUT))
+                    callbacks.onAddLog(TerminalLogItem("  ESC or 'q'       : Stop live animation at any time", TerminalItemType.OUTPUT))
+                }
+                else -> startHackAnim("cyber")
+            }
+        } else {
+            startHackAnim("cyber")
+        }
+    }
+
+    private val hackTargets = listOf(
+        Pair("192.168.0.102:443", "GOV_MAINFRAME.SEC"),
+        Pair("10.0.88.254:8080", "NEURAL_NET_GATEWAY"),
+        Pair("172.16.4.19:9000", "QUANTUM_CIPHER_VAULT"),
+        Pair("192.168.1.1:22", "CORE_ROUTER_KERNEL"),
+        Pair("10.244.0.1:6443", "K8S_CLUSTER_CONTROL")
+    )
+
+    private val hackVectors = listOf(
+        "KERNEL HEAP OVERFLOW (ROP CHAIN)",
+        "RSA-4096 FACTORIZATION BYPASS",
+        "ZERO-DAY BUFFER INJECTION [CVE-2026-991]",
+        "BGP ROUTE HIJACK & PACKET SNIFF",
+        "SIDE-CHANNEL CACHE TIMING ATTACK",
+        "ROOTKIT MEMORY RESIDENT INJECTION"
+    )
+
+    private val hackLogPool = listOf(
+        Pair("[>] Port 8443 TLS handshake spoofed", TerminalItemType.OUTPUT),
+        Pair("[+] Memory segment 0x7fff0000 unlocked", TerminalItemType.SUCCESS),
+        Pair("[+] Injected ROP-gadget: 2048 bytes", TerminalItemType.SUCCESS),
+        Pair("[*] SHA-512 crypt cracked: 'sys_root_alpha'", TerminalItemType.BANNER),
+        Pair("[!] ROOT PRIVILEGES ACQUIRED (uid=0)", TerminalItemType.ERROR),
+        Pair("[+] Shadow password table dumped", TerminalItemType.SUCCESS),
+        Pair("[>] Hijacking TLS session tokens...", TerminalItemType.OUTPUT),
+        Pair("[+] Bypassing firewall rule #4092... OK", TerminalItemType.SUCCESS),
+        Pair("[*] AES-256 master key extracted", TerminalItemType.BANNER),
+        Pair("[!] KERNEL INTEGRITY COMPROMISED", TerminalItemType.ERROR),
+        Pair("[+] Remote backdoor shell established", TerminalItemType.SUCCESS),
+        Pair("[>] Exfiltrating encrypted payload (34 MB)...", TerminalItemType.OUTPUT)
+    )
+
+    private fun renderHackerProgressBar(percent: Int, width: Int = 16): String {
+        val filled = ((percent.coerceIn(0, 100) * width) / 100)
+        val empty = (width - filled).coerceAtLeast(0)
+        return "█".repeat(filled) + "░".repeat(empty)
+    }
+
+    private fun buildHackAnimItems(): List<TerminalLogItem> {
+        val result = mutableListOf<TerminalLogItem>()
+
+        if (hackAnimMode == "matrix") {
+            val glyphs = "0101100101010101ABCDEF0123456789XYZ#$%&*+-=<>~"
+            val lines = 13
+            val cols = 28
+            val rand = java.util.Random(hackAnimFrame.toLong() * 31L)
+            result.add(TerminalLogItem("── 🟢 MATRIX DIGITAL CASCADE [LIVE • ESC to exit] ──", TerminalItemType.BANNER))
+            for (i in 0 until lines) {
+                val sb = StringBuilder()
+                for (c in 0 until cols) {
+                    if (rand.nextInt(10) > 2) {
+                        sb.append(glyphs[rand.nextInt(glyphs.length)])
+                    } else {
+                        sb.append(' ')
+                    }
+                }
+                result.add(TerminalLogItem(sb.toString(), if (i % 2 == 0) TerminalItemType.SUCCESS else TerminalItemType.OUTPUT))
+            }
+            return result
+        }
+
+        if (hackAnimMode == "brute") {
+            val hashChars = "abcdef0123456789"
+            val spinners = arrayOf("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+            val sp = spinners[hackAnimFrame % spinners.size]
+            val rand = java.util.Random(hackAnimFrame.toLong() * 17L)
+            val crackPercent = ((hackAnimFrame * 4) % 102).coerceAtMost(100)
+            val speed = ((hackAnimFrame % 23) * 0.4 + 12.6).toString().take(4)
+            result.add(TerminalLogItem("── 🔑 CRYPTOGRAPHIC HASH CRACKER $sp ────────────────", TerminalItemType.BANNER))
+            result.add(TerminalLogItem("TARGET : /etc/shadow [ALGORITHM: SHA-512 crypt]", TerminalItemType.OUTPUT))
+            val curHash = (0 until 32).map { hashChars[rand.nextInt(hashChars.length)] }.joinToString("")
+            result.add(TerminalLogItem("HASH   : $curHash...", TerminalItemType.OUTPUT))
+            result.add(TerminalLogItem("SPEED  : ${speed}M hashes/sec | THREADS: 16", TerminalItemType.OUTPUT))
+            result.add(TerminalLogItem("STATUS : [${renderHackerProgressBar(crackPercent, 18)}] $crackPercent%", TerminalItemType.SUCCESS))
+            result.add(TerminalLogItem("── CANDIDATE KEY CYCLES ────────────────────────────", TerminalItemType.BANNER))
+            val words = listOf("alpha_root", "delta#2026", "matrix_k9", "neural!sys", "zero_day$", "quantum_42", "admin_omega")
+            for (w in words.take(5)) {
+                val status = if (rand.nextBoolean()) "[CHECKING]" else "[MISMATCH]"
+                result.add(TerminalLogItem("  > $w ... $status", TerminalItemType.OUTPUT))
+            }
+            if (crackPercent >= 90) {
+                result.add(TerminalLogItem("[!] MATCH FOUND: 'sys_root_2026#omega'", TerminalItemType.ERROR))
+                result.add(TerminalLogItem("[+] HASH PLAINTEXT RETRIEVED SUCCESSFULLY", TerminalItemType.SUCCESS))
+            } else {
+                result.add(TerminalLogItem("[>] Mutating wordlist with rule set 'best64'...", TerminalItemType.OUTPUT))
+            }
+            result.add(TerminalLogItem("── [LIVE BRUTE FORCE • Press ESC or 'q' to abort] ──", TerminalItemType.OUTPUT))
+            return result
+        }
+
+        // Default mode: "cyber"
+        val spinners = arrayOf("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+        val spinner = spinners[hackAnimFrame % spinners.size]
+        val targetIdx = (hackAnimFrame / 40) % hackTargets.size
+        val target = hackTargets[targetIdx]
+        val vectorIdx = (hackAnimFrame / 40) % hackVectors.size
+        val vector = hackVectors[vectorIdx]
+
+        val cycleProgress = (hackAnimFrame % 40)
+        val progressPercent = ((cycleProgress * 100) / 39).coerceIn(0, 100)
+        val speedMb = ((hackAnimFrame % 19) * 0.7 + 11.2).toString().take(4)
+
+        val statusTag = if ((hackAnimFrame / 4) % 2 == 0) "[BREACHING]" else "[INFILTRATE]"
+
+        result.add(TerminalLogItem("─── ⚡ CYBER INTRUSION SUITE $spinner $statusTag ───", TerminalItemType.BANNER))
+        result.add(TerminalLogItem("TARGET : ${target.first} [${target.second}]", TerminalItemType.OUTPUT))
+        result.add(TerminalLogItem("VECTOR : $vector", TerminalItemType.OUTPUT))
+        result.add(TerminalLogItem("PAYLOAD: [${renderHackerProgressBar(progressPercent, 16)}] ${progressPercent.toString().padStart(3)}% ($speedMb Gb/s)", TerminalItemType.SUCCESS))
+
+        result.add(TerminalLogItem("── MATRIX MEMORY DUMP ──────────────────────", TerminalItemType.BANNER))
+        val hexRand = java.util.Random(hackAnimFrame.toLong() * 43L)
+        val hexChars = "0123456789ABCDEF"
+        fun randHexByte(): String = "" + hexChars[hexRand.nextInt(16)] + hexChars[hexRand.nextInt(16)]
+
+        val offset1 = "0x7fff" + (1000 + (hackAnimFrame * 11) % 8999).toString(16)
+        val offset2 = "0x7fff" + (1000 + (hackAnimFrame * 11 + 16) % 8999).toString(16)
+        result.add(TerminalLogItem("$offset1: ${randHexByte()} ${randHexByte()} ${randHexByte()} ${randHexByte()}  ${randHexByte()} ${randHexByte()} ${randHexByte()} ${randHexByte()}  [EXPLOIT]", TerminalItemType.OUTPUT))
+        result.add(TerminalLogItem("$offset2: ${randHexByte()} ${randHexByte()} ${randHexByte()} ${randHexByte()}  ${randHexByte()} ${randHexByte()} ${randHexByte()} ${randHexByte()}  [OVERFLOW]", TerminalItemType.OUTPUT))
+
+        val rainGlyphs = "010110010101ABCDEFXYZ#*+-~"
+        val rainLine = (0 until 24).map { if (hexRand.nextInt(6) > 1) rainGlyphs[hexRand.nextInt(rainGlyphs.length)] else ' ' }.joinToString(" ")
+        result.add(TerminalLogItem(rainLine.take(34), TerminalItemType.SUCCESS))
+
+        result.add(TerminalLogItem("── LIVE EXPLOIT LOGS ─────────────────────", TerminalItemType.BANNER))
+        val logOffset = (hackAnimFrame / 6) % hackLogPool.size
+        for (i in 0 until 4) {
+            val logItem = hackLogPool[(logOffset + i) % hackLogPool.size]
+            result.add(TerminalLogItem(logItem.first, logItem.second))
+        }
+
+        result.add(TerminalLogItem("─── [LIVE HACK • Press ESC or 'q' to abort] ───", TerminalItemType.OUTPUT))
+        return result
+    }
+
     private fun handleAlias(args: List<String>) {
         val currentAliases = loadAliases().toMutableMap()
         if (args.isEmpty() || args[0].equals("list", ignoreCase = true)) {
@@ -2815,6 +3043,9 @@ class TerminalCommandHandler(
     fun logKeycapLaunch(key: String, app: AppModel.App) {
         if (isLiveStatsActive) {
             stopLiveStats()
+        }
+        if (isHackAnimActive) {
+            stopHackAnim()
         }
         callbacks.onAddLog(TerminalLogItem("⚡ [$key] Launching ${app.appLabel}...", TerminalItemType.SUCCESS))
     }
@@ -3090,7 +3321,7 @@ class TerminalCommandHandler(
             "help", "apps", "music", "player", "mp", "call", "callb", "wa", "wac", "wam", "whatsapp", "chrome",
             "cd", "pwd", "ls", "open", "info", "uninstall",
             "history", "pin", "unpin", "theme", "battery", "notif", "saved", "reply", "r", "time", "date",
-            "device", "alias", "keycap", "search", "settings", "mode", "clear", "stats", "status", "top", "ps"
+            "device", "alias", "keycap", "hackanim", "hack", "matrix", "search", "settings", "mode", "clear", "stats", "status", "top", "ps"
         )
 
         if (q.isEmpty()) {
@@ -3247,6 +3478,13 @@ class TerminalCommandHandler(
                     if ("clear".startsWith(parts[0])) list.add(TerminalSuggestion("keycap clear", "keycap clear", executeImmediately = true))
                 }
             }
+            return list
+        }
+
+        if (q == "hack" || q == "hackanim" || q.startsWith("hack ") || q.startsWith("hackanim ") || q == "matrix" || q == "cmatrix") {
+            list.add(TerminalSuggestion("⚡ hackanim (Cyber Intrusion Live HUD)", "hackanim", executeImmediately = true))
+            list.add(TerminalSuggestion("🟢 hackanim matrix (Cascading Digital Rain)", "hackanim matrix", executeImmediately = true))
+            list.add(TerminalSuggestion("🔑 hackanim brute (Crypto Key Cracker)", "hackanim brute", executeImmediately = true))
             return list
         }
 

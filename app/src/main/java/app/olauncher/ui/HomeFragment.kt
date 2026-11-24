@@ -1264,6 +1264,8 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             onEscPressed = {
                 if (terminalCommandHandler?.isLiveStatsRunning() == true) {
                     terminalCommandHandler?.stopLiveStats()
+                } else if (terminalCommandHandler?.isHackAnimRunning() == true) {
+                    terminalCommandHandler?.stopHackAnim()
                 } else {
                     val mpRoot = binding.includedMusicPlayer?.llMusicPlayerRoot
                     if (mpRoot != null && mpRoot.visibility == View.VISIBLE) {
