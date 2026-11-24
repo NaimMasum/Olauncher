@@ -27,9 +27,9 @@ AF stands for Ad-Free! :D
 **term_lunch** is an advanced terminal-enhanced edition of Olauncher, blending ultra-minimalist Android navigation with a real native command-line interface, live resource monitoring, cyber animations, and fast keyboard bindings.
 
 <p align="center">
-  <img src="docs/screenshots/terminal_launcher.png" width="30%" alt="Terminal Launcher Home" />
-  <img src="docs/screenshots/terminal_status.png" width="30%" alt="Live System Status & Processes" />
-  <img src="docs/screenshots/terminal_music.png" width="30%" alt="Terminal Music Player" />
+  <img src="docs/images/terminal_launcher.png" width="30%" alt="Terminal Launcher Home" />
+  <img src="docs/images/terminal_status.png" width="30%" alt="Live System Status & Processes" />
+  <img src="docs/images/terminal_music.png" width="30%" alt="Terminal Music Player" />
 </p>
 
 ## 🚀 Key Features
