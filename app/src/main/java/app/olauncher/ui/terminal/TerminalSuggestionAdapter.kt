@@ -22,12 +22,44 @@ class TerminalSuggestionAdapter(
 
     private val suggestions = ArrayList<TerminalSuggestion>()
 
+    private var actionBg: GradientDrawable? = null
+    private var pinnedBg: GradientDrawable? = null
+    private var normalBg: GradientDrawable? = null
+
+    init {
+        rebuildDrawables()
+    }
+
+    private fun rebuildDrawables() {
+        actionBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 8f
+            setColor((theme.promptColor and 0x00FFFFFF) or 0x22000000)
+            setStroke(2, theme.promptColor)
+        }
+        pinnedBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 8f
+            setColor((theme.promptColor and 0x00FFFFFF) or 0x18000000)
+            setStroke(1, theme.promptColor)
+        }
+        normalBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 8f
+            setColor((theme.secondaryColor and 0x00FFFFFF) or 0x33000000)
+            setStroke(1, theme.secondaryColor)
+        }
+    }
+
     fun setTheme(newTheme: TerminalTheme) {
+        if (this.theme == newTheme) return
         this.theme = newTheme
-        notifyDataSetChanged()
+        rebuildDrawables()
+        notifyItemRangeChanged(0, suggestions.size)
     }
 
     fun setSuggestions(newSuggestions: List<TerminalSuggestion>) {
+        if (suggestions == newSuggestions) return
         suggestions.clear()
         suggestions.addAll(newSuggestions)
         notifyDataSetChanged()
@@ -51,44 +83,36 @@ class TerminalSuggestionAdapter(
     inner class ViewHolder(private val binding: ItemTerminalSuggestionBinding) :
         RecyclerView.ViewHolder(binding.root) {
 
-        fun bind(suggestion: TerminalSuggestion) {
-            binding.tvSuggestion.text = suggestion.displayText
+        private var boundSuggestion: TerminalSuggestion? = null
 
-            if (suggestion.isAction) {
-                binding.tvSuggestion.setTextColor(theme.promptColor)
-                val background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 8f
-                    setColor((theme.promptColor and 0x00FFFFFF) or 0x22000000)
-                    setStroke(2, theme.promptColor)
-                }
-                binding.tvSuggestion.background = background
-            } else if (suggestion.isPinnedApp) {
-                binding.tvSuggestion.setTextColor(theme.textColor)
-                val background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 8f
-                    setColor((theme.promptColor and 0x00FFFFFF) or 0x18000000)
-                    setStroke(1, theme.promptColor)
-                }
-                binding.tvSuggestion.background = background
-            } else {
-                binding.tvSuggestion.setTextColor(theme.textColor)
-                val background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 8f
-                    setColor((theme.secondaryColor and 0x00FFFFFF) or 0x33000000)
-                    setStroke(1, theme.secondaryColor)
-                }
-                binding.tvSuggestion.background = background
-            }
-
+        init {
             binding.root.setOnClickListener {
-                onSuggestionClicked(suggestion)
+                boundSuggestion?.let(onSuggestionClicked)
             }
 
             binding.root.setOnLongClickListener {
-                onSuggestionLongClicked?.invoke(suggestion) ?: false
+                val s = boundSuggestion ?: return@setOnLongClickListener false
+                onSuggestionLongClicked?.invoke(s) ?: false
+            }
+        }
+
+        fun bind(suggestion: TerminalSuggestion) {
+            boundSuggestion = suggestion
+            binding.tvSuggestion.text = suggestion.displayText
+
+            when {
+                suggestion.isAction -> {
+                    binding.tvSuggestion.setTextColor(theme.promptColor)
+                    binding.tvSuggestion.background = actionBg?.constantState?.newDrawable()?.mutate() ?: actionBg
+                }
+                suggestion.isPinnedApp -> {
+                    binding.tvSuggestion.setTextColor(theme.textColor)
+                    binding.tvSuggestion.background = pinnedBg?.constantState?.newDrawable()?.mutate() ?: pinnedBg
+                }
+                else -> {
+                    binding.tvSuggestion.setTextColor(theme.textColor)
+                    binding.tvSuggestion.background = normalBg?.constantState?.newDrawable()?.mutate() ?: normalBg
+                }
             }
         }
     }

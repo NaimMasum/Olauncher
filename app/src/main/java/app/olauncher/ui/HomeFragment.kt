@@ -1015,6 +1015,8 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.rvTerminalLog.layoutManager = LinearLayoutManager(requireContext()).apply {
             stackFromEnd = true
         }
+        binding.rvTerminalLog.itemAnimator = null
+        binding.rvTerminalLog.setItemViewCacheSize(24)
         binding.rvTerminalLog.adapter = terminalLogAdapter
 
         terminalSuggestionAdapter = TerminalSuggestionAdapter(
@@ -1037,6 +1039,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             }
         )
         binding.rvTerminalSuggestions.layoutManager = LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false)
+        binding.rvTerminalSuggestions.itemAnimator = null
         binding.rvTerminalSuggestions.adapter = terminalSuggestionAdapter
 
         terminalCommandHandler = TerminalCommandHandler(
@@ -1300,19 +1303,27 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         }
 
         // Top Bar: System Stats (CPU / GPU / RAM / Device Usage) Bar on left of the time
+        var lastStats: app.olauncher.ui.terminal.SystemStats? = null
         systemStatsMonitor = app.olauncher.ui.terminal.SystemStatsMonitor(requireContext(), activity?.window) { stats ->
-            if (isAdded) {
-                binding.tvStatCpu?.text = "${stats.cpuPercent}%"
-                binding.pbStatCpu?.progress = stats.cpuPercent
-
-                binding.tvStatGpu?.text = "${stats.gpuPercent}%"
-                binding.pbStatGpu?.progress = stats.gpuPercent
-
-                binding.tvStatRam?.text = "${stats.ramPercent}%"
-                binding.pbStatRam?.progress = stats.ramPercent
-
-                binding.tvStatUsage?.text = stats.deviceUsage
-                binding.pbStatUsage?.progress = stats.deviceUsagePercent
+            if (isAdded && stats != lastStats) {
+                val prev = lastStats
+                lastStats = stats
+                if (prev == null || stats.cpuPercent != prev.cpuPercent) {
+                    binding.tvStatCpu?.text = "${stats.cpuPercent}%"
+                    binding.pbStatCpu?.progress = stats.cpuPercent
+                }
+                if (prev == null || stats.gpuPercent != prev.gpuPercent) {
+                    binding.tvStatGpu?.text = "${stats.gpuPercent}%"
+                    binding.pbStatGpu?.progress = stats.gpuPercent
+                }
+                if (prev == null || stats.ramPercent != prev.ramPercent) {
+                    binding.tvStatRam?.text = "${stats.ramPercent}%"
+                    binding.pbStatRam?.progress = stats.ramPercent
+                }
+                if (prev == null || stats.deviceUsage != prev.deviceUsage || stats.deviceUsagePercent != prev.deviceUsagePercent) {
+                    binding.tvStatUsage?.text = stats.deviceUsage
+                    binding.pbStatUsage?.progress = stats.deviceUsagePercent
+                }
             }
         }
         systemStatsMonitor?.start()

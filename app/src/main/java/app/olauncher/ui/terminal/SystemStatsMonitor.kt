@@ -46,12 +46,20 @@ class SystemStatsMonitor(
     private val cpuCores: Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
     private val cpuMaxFreqs = LongArray(cpuCores)
     private val cpuMinFreqs = LongArray(cpuCores)
+    private val cpuCurFiles = arrayOfNulls<File>(cpuCores)
+    private val memInfo = ActivityManager.MemoryInfo()
+    private var resolvedGpuFile: File? = null
+    private var gpuPathProbed: Boolean = false
 
     init {
-        // Cache min and max frequencies once
+        // Cache min, max frequencies and readable cur_freq File handles once
         for (i in 0 until cpuCores) {
             cpuMaxFreqs[i] = readFreq("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq")
             cpuMinFreqs[i] = readFreq("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_min_freq")
+            val curFile = File("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_cur_freq")
+            if (curFile.exists() && curFile.canRead()) {
+                cpuCurFiles[i] = curFile
+            }
         }
     }
 
@@ -197,10 +205,9 @@ class SystemStatsMonitor(
 
     private fun sampleRam(): Triple<Int, Long, Long> {
         val am = activityManager ?: return Triple(0, 0L, 0L)
-        val mi = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(mi)
-        val total = mi.totalMem
-        val avail = mi.availMem
+        am.getMemoryInfo(memInfo)
+        val total = memInfo.totalMem
+        val avail = memInfo.availMem
         val used = (total - avail).coerceAtLeast(0L)
         val percent = if (total > 0) ((used * 100) / total).toInt() else 0
         val usedMb = used / (1024L * 1024L)
@@ -213,7 +220,8 @@ class SystemStatsMonitor(
         var validCores = 0
 
         for (i in 0 until cpuCores) {
-            val cur = readFreq("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_cur_freq")
+            val file = cpuCurFiles[i] ?: continue
+            val cur = try { file.readText().trim().toLongOrNull() ?: 0L } catch (e: Exception) { 0L }
             val max = cpuMaxFreqs[i]
             val min = cpuMinFreqs[i]
 
@@ -251,26 +259,34 @@ class SystemStatsMonitor(
     }
 
     private fun readGpuSysfs(): Int {
-        val paths = arrayOf(
-            "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
-            "/sys/class/kgsl/kgsl-3d0/gpubusy",
-            "/sys/devices/platform/soc/5900000.qcom,kgsl-3d0/kgsl/kgsl-3d0/gpu_busy_percentage",
-            "/sys/class/misc/mali0/device/utilization",
-            "/sys/devices/platform/mali-utgard.0/gpu_utilization"
-        )
-        for (path in paths) {
-            try {
-                val file = File(path)
-                if (file.exists() && file.canRead()) {
-                    val line = file.readText().trim()
-                    val value = line.replace("%", "").trim().toIntOrNull()
-                    if (value != null) return value
+        if (!gpuPathProbed) {
+            gpuPathProbed = true
+            val paths = arrayOf(
+                "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
+                "/sys/class/kgsl/kgsl-3d0/gpubusy",
+                "/sys/devices/platform/soc/5900000.qcom,kgsl-3d0/kgsl/kgsl-3d0/gpu_busy_percentage",
+                "/sys/class/misc/mali0/device/utilization",
+                "/sys/devices/platform/mali-utgard.0/gpu_utilization"
+            )
+            for (path in paths) {
+                try {
+                    val file = File(path)
+                    if (file.exists() && file.canRead()) {
+                        resolvedGpuFile = file
+                        break
+                    }
+                } catch (e: Exception) {
+                    // Ignore
                 }
-            } catch (e: Exception) {
-                // Ignore
             }
         }
-        return -1
+        val file = resolvedGpuFile ?: return -1
+        return try {
+            val line = file.readText().trim()
+            line.replace("%", "").trim().toIntOrNull() ?: -1
+        } catch (e: Exception) {
+            -1
+        }
     }
 
     private fun startFrameMetrics() {

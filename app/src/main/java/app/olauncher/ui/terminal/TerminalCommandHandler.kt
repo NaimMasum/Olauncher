@@ -61,6 +61,15 @@ class TerminalCommandHandler(
     private val callbacks: Callbacks
 ) {
 
+    companion object {
+        private val SUGGESTION_COMMANDS = listOf(
+            "help", "apps", "music", "player", "mp", "call", "callb", "wa", "wac", "wam", "whatsapp", "chrome",
+            "cd", "pwd", "ls", "open", "info", "uninstall",
+            "history", "pin", "unpin", "theme", "battery", "notif", "saved", "reply", "r", "time", "date",
+            "device", "alias", "keycap", "hackanim", "hack", "matrix", "search", "settings", "mode", "clear", "stats", "status", "top", "ps"
+        )
+    }
+
     interface Callbacks {
         fun onAddLog(item: TerminalLogItem)
         fun onClearLogs()
@@ -2990,52 +2999,69 @@ class TerminalCommandHandler(
         }
     }
 
+    @Volatile private var cachedAliases: Map<String, String>? = null
+    @Volatile private var cachedKeycaps: Map<String, String>? = null
+
     private fun loadAliases(): Map<String, String> {
+        cachedAliases?.let { return it }
         val raw = prefs.terminalAliases
-        if (raw.isBlank()) return emptyMap()
-        return try {
-            val json = JSONObject(raw)
-            val map = mutableMapOf<String, String>()
-            val keys = json.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                map[k] = json.getString(k)
-            }
-            map
-        } catch (e: Exception) {
+        val parsed = if (raw.isBlank()) {
             emptyMap()
+        } else {
+            try {
+                val json = JSONObject(raw)
+                val map = mutableMapOf<String, String>()
+                val keys = json.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    map[k] = json.getString(k)
+                }
+                map
+            } catch (e: Exception) {
+                emptyMap()
+            }
         }
+        cachedAliases = parsed
+        return parsed
     }
 
     private fun saveAliases(aliases: Map<String, String>) {
+        cachedAliases = aliases.toMap()
         val json = JSONObject(aliases)
         prefs.terminalAliases = json.toString()
     }
 
     fun loadKeycaps(): MutableMap<String, String> {
+        cachedKeycaps?.let { return it.toMutableMap() }
         val raw = prefs.terminalKeycaps
-        if (raw.isBlank()) return mutableMapOf()
-        return try {
-            val json = JSONObject(raw)
-            val map = mutableMapOf<String, String>()
-            val keys = json.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                map[k.lowercase()] = json.getString(k)
+        val parsed = if (raw.isBlank()) {
+            emptyMap()
+        } else {
+            try {
+                val json = JSONObject(raw)
+                val map = mutableMapOf<String, String>()
+                val keys = json.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    map[k.lowercase()] = json.getString(k)
+                }
+                map
+            } catch (e: Exception) {
+                emptyMap()
             }
-            map
-        } catch (e: Exception) {
-            mutableMapOf()
         }
+        cachedKeycaps = parsed
+        return parsed.toMutableMap()
     }
 
     private fun saveKeycaps(map: Map<String, String>) {
+        cachedKeycaps = map.toMap()
         val json = JSONObject(map)
         prefs.terminalKeycaps = json.toString()
     }
 
     fun getKeycapApp(key: String): AppModel.App? {
-        val keycaps = loadKeycaps()
+        val keycaps = cachedKeycaps ?: loadKeycaps()
         val appName = keycaps[key.lowercase()] ?: return null
         return findApp(appName)
     }
@@ -3317,12 +3343,7 @@ class TerminalCommandHandler(
 
         val list = mutableListOf<TerminalSuggestion>()
 
-        val commands = listOf(
-            "help", "apps", "music", "player", "mp", "call", "callb", "wa", "wac", "wam", "whatsapp", "chrome",
-            "cd", "pwd", "ls", "open", "info", "uninstall",
-            "history", "pin", "unpin", "theme", "battery", "notif", "saved", "reply", "r", "time", "date",
-            "device", "alias", "keycap", "hackanim", "hack", "matrix", "search", "settings", "mode", "clear", "stats", "status", "top", "ps"
-        )
+        val commands = SUGGESTION_COMMANDS
 
         if (q.isEmpty()) {
             val pinned = getPinnedApps()
