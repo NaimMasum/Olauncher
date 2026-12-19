@@ -1,5 +1,6 @@
 <resources>
-    <string name="app_name" translatable="false">term_lunch</string>
+    <string name="app_name" translatable="false">Term Home</string>
+    <string name="facebook" translatable="false">Facebook</string>
     <string name="github" translatable="false">Github</string>
     <string name="lock_layout_description" translatable="false">lock layout description to be used a unique id to lock screen</string>
     <!-- Home button for recents feature disabled -->
@@ -178,6 +179,8 @@
     <string name="mode_terminal">Terminal (CLI)</string>
     <string name="mode_classic">Classic Minimalist</string>
     <string name="terminal_theme">Terminal theme</string>
+    <string name="terminal_wallpaper">Terminal wallpaper</string>
+    <string name="terminal_wallpaper_opacity">Wallpaper opacity</string>
     <string name="terminal_interface">Terminal Interface</string>
     <string name="suggestion_bar_apps">Suggestion bar apps</string>
 </resources>

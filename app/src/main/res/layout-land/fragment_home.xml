@@ -4,7 +4,6 @@
     android:id="@+id/mainLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:animateLayoutChanges="true"
     android:orientation="vertical"
     tools:context=".ui.HomeFragment">
 
@@ -309,7 +308,7 @@
             android:id="@+id/terminalInputLayout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
+            android:gravity="bottom"
             android:orientation="horizontal">
 
             <TextView
@@ -317,6 +316,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
+                android:paddingVertical="8dp"
                 android:text="user@android:~$ "
                 android:textSize="14sp"
                 android:textStyle="bold" />

@@ -137,9 +137,6 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         populateActionHints()
         initClickListeners()
         initObservers()
-
-        if (showPentastic)
-            binding.footer.text = getText(R.string.new_app_minimal_todo_lists)
     }
 
     override fun onResume() {
@@ -154,6 +151,8 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         when (view.id) {
             R.id.tvLauncherMode -> toggleLauncherMode()
             R.id.tvTerminalTheme, R.id.flTerminalTheme -> showTerminalThemeMenu(view)
+            R.id.tvTerminalWallpaper, R.id.flTerminalWallpaper -> toggleTerminalWallpaper()
+            R.id.tvTerminalWallpaperOpacity, R.id.flTerminalWallpaperOpacity -> showTerminalWallpaperOpacityDialog()
             R.id.tvTerminalPinnedApps, R.id.flTerminalPinnedApps -> showManagePinnedAppsDialog()
             R.id.tvTerminalNotifications, R.id.flTerminalNotifications -> toggleTerminalNotifications()
             R.id.tvTerminalNotificationApps -> showNotificationAppsDialog()
@@ -185,20 +184,8 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
                 requireContext().openUrl(Constants.URL_ABOUT_OLAUNCHER)
             }
 
-            R.id.share -> requireActivity().shareApp()
-            R.id.rate -> {
-                prefs.rateClicked = true
-                requireActivity().rateApp()
-            }
-
-            R.id.twitter -> requireContext().openUrl(Constants.URL_TWITTER_TANUJ)
+            R.id.facebook -> requireContext().openUrl(Constants.URL_FACEBOOK)
             R.id.github -> requireContext().openUrl(Constants.URL_OLAUNCHER_GITHUB)
-            R.id.privacy -> requireContext().openUrl(Constants.URL_OLAUNCHER_PRIVACY)
-            R.id.footer -> {
-                requireContext().openUrl(
-                    if (showPentastic) Constants.URL_PENTASTIC else Constants.URL_NTS
-                )
-            }
         }
     }
 
@@ -244,6 +231,10 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         binding.tvLauncherMode?.setOnClickListener(this)
         binding.tvTerminalTheme?.setOnClickListener(this)
         binding.flTerminalTheme?.setOnClickListener(this)
+        binding.tvTerminalWallpaper?.setOnClickListener(this)
+        binding.flTerminalWallpaper?.setOnClickListener(this)
+        binding.tvTerminalWallpaperOpacity?.setOnClickListener(this)
+        binding.flTerminalWallpaperOpacity?.setOnClickListener(this)
         binding.tvTerminalPinnedApps?.setOnClickListener(this)
         binding.flTerminalPinnedApps?.setOnClickListener(this)
         binding.tvTerminalNotifications?.setOnClickListener(this)
@@ -252,12 +243,8 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
         binding.tvTerminalMusicFolder?.setOnClickListener(this)
         binding.flTerminalMusicFolder?.setOnClickListener(this)
 
-        binding.share.setOnClickListener(this)
-        binding.rate.setOnClickListener(this)
-        binding.twitter.setOnClickListener(this)
+        binding.facebook.setOnClickListener(this)
         binding.github.setOnClickListener(this)
-        binding.privacy.setOnClickListener(this)
-        binding.footer.setOnClickListener(this)
 
         binding.dailyWallpaper.setOnLongClickListener(this)
         binding.alignment.setOnLongClickListener(this)
@@ -435,10 +422,13 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
             getString(R.string.mode_classic)
         }
         binding.flTerminalTheme?.visibility = if (prefs.terminalMode) View.VISIBLE else View.GONE
+        binding.flTerminalWallpaper?.visibility = if (prefs.terminalMode) View.VISIBLE else View.GONE
+        binding.flTerminalWallpaperOpacity?.visibility = if (prefs.terminalMode && prefs.terminalWallpaper) View.VISIBLE else View.GONE
         binding.flTerminalPinnedApps?.visibility = if (prefs.terminalMode) View.VISIBLE else View.GONE
         binding.flTerminalNotifications?.visibility = if (prefs.terminalMode) View.VISIBLE else View.GONE
         binding.flTerminalNotificationApps?.visibility = if (prefs.terminalMode && prefs.terminalNotificationsEnabled) View.VISIBLE else View.GONE
         binding.flTerminalMusicFolder?.visibility = if (prefs.terminalMode) View.VISIBLE else View.GONE
+        populateTerminalWallpaper()
         populateTerminalPinnedApps()
         populateTerminalNotifications()
         populateTerminalNotificationApps()
@@ -702,7 +692,40 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
     }
 
     private fun populateTerminalTheme() {
-        binding.tvTerminalTheme.text = TerminalTheme.fromId(prefs.terminalTheme).displayName
+        binding.tvTerminalTheme.text = TerminalTheme.resolve(prefs).displayName
+    }
+
+    private fun populateTerminalWallpaper() {
+        binding.tvTerminalWallpaper?.text = getString(if (prefs.terminalWallpaper) R.string.on else R.string.off)
+        binding.flTerminalWallpaperOpacity?.visibility = if (prefs.terminalMode && prefs.terminalWallpaper) View.VISIBLE else View.GONE
+        binding.tvTerminalWallpaperOpacity?.text = "${prefs.terminalWallpaperOpacity}%"
+    }
+
+    private fun toggleTerminalWallpaper() {
+        prefs.terminalWallpaper = !prefs.terminalWallpaper
+        populateTerminalWallpaper()
+        viewModel.refreshHome.postValue(true)
+    }
+
+    private fun showTerminalWallpaperOpacityDialog() {
+        val options = listOf(10, 20, 35, 50, 65, 80, 100)
+        val labels = options.map { "$it%" }.toTypedArray()
+        val currentIndex = options.indexOf(prefs.terminalWallpaperOpacity).let {
+            if (it >= 0) it else options.indexOf(35)
+        }
+        AlertDialog.Builder(requireContext())
+            .setTitle(R.string.terminal_wallpaper_opacity)
+            .setSingleChoiceItems(labels, currentIndex) { dialog, which ->
+                val selected = options.getOrNull(which)
+                if (selected != null) {
+                    prefs.terminalWallpaperOpacity = selected
+                    populateTerminalWallpaper()
+                    viewModel.refreshHome.postValue(true)
+                }
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun toggleLauncherMode() {
@@ -1021,9 +1044,6 @@ class SettingsFragment : BaseFragment(), View.OnClickListener, View.OnLongClickL
     private fun populateActionHints() {
         if (prefs.aboutClicked.not())
             binding.aboutOlauncher.setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.ic_info, 0)
-        if (viewModel.isOlauncherDefault.value != true) return
-        if (prefs.rateClicked.not() && prefs.toShowHintCounter > Constants.HINT_RATE_US && prefs.toShowHintCounter < Constants.HINT_RATE_US + 100)
-            binding.rate.setCompoundDrawablesWithIntrinsicBounds(0, android.R.drawable.arrow_down_float, 0, 0)
     }
 
     private fun populateProMessage() {

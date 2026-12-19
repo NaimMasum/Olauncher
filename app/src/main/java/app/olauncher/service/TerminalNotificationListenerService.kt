@@ -178,23 +178,27 @@ class TerminalNotificationListenerService : NotificationListenerService() {
         }
 
         fun ensureServiceBound(context: Context) {
-            val component = ComponentName(context, TerminalNotificationListenerService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                try {
-                    requestRebind(component)
-                    Log.d(TAG, "requestRebind triggered for $component")
-                } catch (e: Exception) {
-                    Log.e(TAG, "requestRebind failed: ${e.message}")
+            val appCtx = context.applicationContext
+            Thread {
+                val component = ComponentName(appCtx, TerminalNotificationListenerService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    try {
+                        requestRebind(component)
+                        Log.d(TAG, "requestRebind triggered for $component")
+                        return@Thread
+                    } catch (e: Exception) {
+                        Log.e(TAG, "requestRebind failed: ${e.message}")
+                    }
                 }
-            }
-            try {
-                val pm = context.packageManager
-                pm.setComponentEnabledSetting(component, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
-                pm.setComponentEnabledSetting(component, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
-                Log.d(TAG, "Component enabled state cycled to force system bind")
-            } catch (e: Exception) {
-                Log.e(TAG, "Component cycle failed: ${e.message}")
-            }
+                try {
+                    val pm = appCtx.packageManager
+                    pm.setComponentEnabledSetting(component, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+                    pm.setComponentEnabledSetting(component, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+                    Log.d(TAG, "Component enabled state cycled to force system bind")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Component cycle failed: ${e.message}")
+                }
+            }.start()
         }
     }
 

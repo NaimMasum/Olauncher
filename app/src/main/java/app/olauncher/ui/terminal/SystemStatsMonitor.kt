@@ -51,8 +51,11 @@ class SystemStatsMonitor(
     private var resolvedGpuFile: File? = null
     private var gpuPathProbed: Boolean = false
 
-    init {
-        // Cache min, max frequencies and readable cur_freq File handles once
+    @Volatile private var cpuFreqsInitialized = false
+
+    private fun initCpuFreqsIfNeeded() {
+        if (cpuFreqsInitialized) return
+        cpuFreqsInitialized = true
         for (i in 0 until cpuCores) {
             cpuMaxFreqs[i] = readFreq("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq")
             cpuMinFreqs[i] = readFreq("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_min_freq")
@@ -71,6 +74,7 @@ class SystemStatsMonitor(
         scheduler = Executors.newSingleThreadScheduledExecutor().apply {
             scheduleWithFixedDelay({
                 try {
+                    initCpuFreqsIfNeeded()
                     val stats = sampleStats()
                     mainHandler.post {
                         onStatsUpdated(stats)

@@ -4,7 +4,6 @@
     android:id="@+id/mainLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:animateLayoutChanges="true"
     android:orientation="vertical"
     tools:context=".ui.HomeFragment">
 
@@ -477,14 +476,40 @@
             android:id="@+id/includedMusicPlayer"
             layout="@layout/layout_terminal_music_player" />
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvTerminalLog"
+        <FrameLayout
+            android:id="@+id/terminalWorkingArea"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="6dp"
-            android:scrollbars="vertical" />
+            android:layout_marginTop="2dp"
+            android:layout_marginBottom="2dp">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvTerminalLog"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scrollbars="vertical" />
+
+            <!-- Working-Area Fluid ASCII Overlay (below clock to top of keyboard/input bar) -->
+            <FrameLayout
+                android:id="@+id/fluidFullScreenOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tvFluidFullScreen"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:fontFamily="monospace"
+                    android:includeFontPadding="false"
+                    android:lineSpacingMultiplier="1.0"
+                    android:textSize="13sp" />
+            </FrameLayout>
+        </FrameLayout>
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rvTerminalSuggestions"
@@ -499,7 +524,7 @@
             android:id="@+id/terminalInputLayout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
+            android:gravity="bottom"
             android:orientation="horizontal">
 
             <TextView
@@ -507,6 +532,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="monospace"
+                android:paddingVertical="8dp"
                 android:text="user@android:~$ "
                 android:textSize="14sp"
                 android:textStyle="bold" />

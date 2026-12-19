@@ -10,7 +10,8 @@ class TerminalLogAdapter(
     private var theme: TerminalTheme,
     private val onAppClicked: (AppModel.App) -> Unit,
     private val onItemClicked: (CharSequence) -> Unit,
-    private val onNotificationReplyRequested: ((Int) -> Unit)? = null
+    private val onNotificationReplyRequested: ((Int) -> Unit)? = null,
+    private val onActionCommand: ((String) -> Unit)? = null
 ) : RecyclerView.Adapter<TerminalLogAdapter.ViewHolder>() {
 
     companion object {
@@ -18,10 +19,40 @@ class TerminalLogAdapter(
     }
 
     private val items = ArrayList<TerminalLogItem>()
+    private var cachedTypeface: android.graphics.Typeface? = null
+    private var cachedFontResId: Int? = Int.MIN_VALUE
+    private var currentFontId: String = "theme"
+    private var currentFontSizeSp: Int = 13
+    private var currentFontDarkness: Int = 0
+    private var currentFontBold: Boolean = false
+    private var currentFontShadow: Int = 0
+
+    private fun getTypeface(context: android.content.Context): android.graphics.Typeface {
+        if (cachedFontResId != theme.fontResId || cachedTypeface == null) {
+            cachedFontResId = theme.fontResId
+            cachedTypeface = theme.resolveTypeface(context, currentFontId)
+        }
+        return cachedTypeface!!
+    }
+
+    fun setFont(fontId: String, fontSizeSp: Int, darknessPercent: Int = 0, isBold: Boolean = false, shadowPercent: Int = 0) {
+        if (this.currentFontId == fontId && this.currentFontSizeSp == fontSizeSp &&
+            this.currentFontDarkness == darknessPercent && this.currentFontBold == isBold &&
+            this.currentFontShadow == shadowPercent
+        ) return
+        this.currentFontId = fontId
+        this.currentFontSizeSp = fontSizeSp
+        this.currentFontDarkness = darknessPercent
+        this.currentFontBold = isBold
+        this.currentFontShadow = shadowPercent
+        this.cachedTypeface = null
+        notifyItemRangeChanged(0, items.size)
+    }
 
     fun setTheme(newTheme: TerminalTheme) {
         if (this.theme == newTheme) return
         this.theme = newTheme
+        cachedFontResId = Int.MIN_VALUE
         notifyItemRangeChanged(0, items.size)
     }
 
@@ -105,10 +136,10 @@ class TerminalLogAdapter(
         init {
             binding.root.setOnClickListener {
                 val item = boundItem ?: return@setOnClickListener
-                if (item.appModel != null) {
-                    onAppClicked(item.appModel)
-                } else {
-                    onItemClicked(item.text)
+                when {
+                    item.appModel != null -> onAppClicked(item.appModel)
+                    item.actionCommand != null -> onActionCommand?.invoke(item.actionCommand)
+                    else -> onItemClicked(item.text)
                 }
             }
 
@@ -126,7 +157,13 @@ class TerminalLogAdapter(
         fun bind(item: TerminalLogItem) {
             boundItem = item
             binding.tvTerminalLog.text = item.text
-            val color = when (item.type) {
+            val tf = getTypeface(binding.tvTerminalLog.context)
+            val style = if (currentFontBold) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+            binding.tvTerminalLog.setTypeface(tf, style)
+            val targetSizeSp = item.textSizeSp ?: currentFontSizeSp.toFloat()
+            binding.tvTerminalLog.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, targetSizeSp)
+            TerminalTheme.applyTextShadow(binding.tvTerminalLog, currentFontShadow)
+            val baseColor = when (item.type) {
                 TerminalItemType.COMMAND_ECHO -> theme.commandColor
                 TerminalItemType.ERROR -> theme.errorColor
                 TerminalItemType.BANNER -> theme.accentColor
@@ -135,6 +172,7 @@ class TerminalLogAdapter(
                 TerminalItemType.OUTPUT -> theme.textColor
                 TerminalItemType.NOTIFICATION -> theme.textColor
             }
+            val color = TerminalTheme.applyFontDarkness(baseColor, currentFontDarkness)
             if (color != lastColor) {
                 lastColor = color
                 binding.tvTerminalLog.setTextColor(color)

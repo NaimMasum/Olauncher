@@ -104,6 +104,12 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     private val suggestionDebounceRunnable = Runnable { refreshSuggestionsAsync() }
     private val suggestionExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
+    private val selectFontLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            terminalCommandHandler?.installFontFromUri(uri)
+        }
+    }
+
     private val selectMusicFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             try {
@@ -259,9 +265,16 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         initClickListeners()
     }
 
+    private var lastAppListRefreshMs: Long = 0L
+    private var lastAppliedThemeSig: String? = null
+
     override fun onResume() {
         super.onResume()
-        viewModel.getAppList()
+        val now = System.currentTimeMillis()
+        if (installedAppsList.isEmpty() || now - lastAppListRefreshMs > 20_000L) {
+            lastAppListRefreshMs = now
+            viewModel.getAppList()
+        }
         populateHomeScreen(false)
         viewModel.isOlauncherDefault()
         if (prefs.showStatusBar) showStatusBar()
@@ -269,6 +282,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         if (prefs.terminalMode) {
             updateTerminalInsets()
             systemStatsMonitor?.start()
+            terminalCommandHandler?.setTerminalResumed(true)
             binding.etTerminalInput.requestFocus()
             if (prefs.terminalKeyboardVisible) {
                 binding.etTerminalInput.showSoftInputOnFocus = false
@@ -283,6 +297,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     override fun onPause() {
         super.onPause()
         systemStatsMonitor?.stop()
+        terminalCommandHandler?.setTerminalResumed(false)
         terminalCommandHandler?.stopLiveStats()
     }
 
@@ -411,7 +426,8 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         viewModel.appList.observe(viewLifecycleOwner) { list ->
             installedAppsList = list?.filterIsInstance<AppModel.App>() ?: emptyList()
             if (prefs.terminalMode && isTerminalInitialized) {
-                refreshSuggestions()
+                terminalCommandHandler?.syncKeycapTargets()
+                refreshSuggestionsAsync()
             }
         }
         // Home button for recents feature disabled
@@ -527,6 +543,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
     private fun populateHomeScreen(appCountUpdated: Boolean) {
         if (prefs.terminalMode) {
+            val wasGone = binding.terminalLayout.visibility != View.VISIBLE
             binding.terminalLayout.visibility = View.VISIBLE
             binding.btnGuiToggleCli.visibility = View.GONE
             binding.dateTimeLayout.visibility = View.GONE
@@ -534,8 +551,16 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             binding.homeAppsLayout.visibility = View.GONE
             binding.firstRunTips.visibility = View.GONE
             binding.setDefaultLauncher.visibility = View.GONE
-            initTerminal()
-            applyTerminalTheme(TerminalTheme.fromId(prefs.terminalTheme))
+            val needsInit = terminalCommandHandler == null
+            if (needsInit) {
+                initTerminal()
+            }
+            val theme = TerminalTheme.resolve(prefs)
+            val sig = "${theme.id}|${prefs.terminalFont}|${prefs.terminalFontSize}|${prefs.terminalFontDarkness}|${prefs.terminalFontBold}|${prefs.terminalFontShadow}|${prefs.terminalWallpaper}|${prefs.terminalWallpaperOpacity}|${prefs.terminalCustomPalette}"
+            if (wasGone || needsInit || sig != lastAppliedThemeSig) {
+                lastAppliedThemeSig = sig
+                applyTerminalTheme(theme)
+            }
             return
         } else {
             binding.terminalLayout.visibility = View.GONE
@@ -992,7 +1017,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         if (isTerminalInitialized) return
         isTerminalInitialized = true
 
-        val currentTheme = TerminalTheme.fromId(prefs.terminalTheme)
+        val currentTheme = TerminalTheme.resolve(prefs)
 
         terminalLogAdapter = TerminalLogAdapter(
             theme = currentTheme,
@@ -1010,12 +1035,16 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 binding.etTerminalInput.setText("r $notifId ")
                 binding.etTerminalInput.setSelection(binding.etTerminalInput.text?.length ?: 0)
                 binding.etTerminalInput.requestFocus()
+            },
+            onActionCommand = { action ->
+                terminalCommandHandler?.executeAction(action)
             }
         )
         binding.rvTerminalLog.layoutManager = LinearLayoutManager(requireContext()).apply {
             stackFromEnd = true
         }
         binding.rvTerminalLog.itemAnimator = null
+        binding.rvTerminalLog.setHasFixedSize(true)
         binding.rvTerminalLog.setItemViewCacheSize(24)
         binding.rvTerminalLog.adapter = terminalLogAdapter
 
@@ -1040,7 +1069,15 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         )
         binding.rvTerminalSuggestions.layoutManager = LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false)
         binding.rvTerminalSuggestions.itemAnimator = null
+        binding.rvTerminalSuggestions.setHasFixedSize(true)
         binding.rvTerminalSuggestions.adapter = terminalSuggestionAdapter
+
+        val fluidBackCallback = object : androidx.activity.OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                terminalCommandHandler?.stopHackAnim()
+            }
+        }
+        requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, fluidBackCallback)
 
         terminalCommandHandler = TerminalCommandHandler(
             context = requireContext(),
@@ -1111,7 +1148,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
                 override fun onPinnedAppsChanged() {
                     requireActivity().runOnUiThread {
-                        refreshSuggestions()
+                        refreshSuggestionsAsync()
                     }
                 }
 
@@ -1156,12 +1193,123 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                         showMusicFolderSelectionDialog()
                     }
                 }
+
+                override fun onKeyboardVisibilityChanged(visible: Boolean) {
+                    requireActivity().runOnUiThread {
+                        updateTerminalKeyboardVisibility(visible)
+                    }
+                }
+
+                override fun onStatusBarChanged(show: Boolean) {
+                    requireActivity().runOnUiThread {
+                        if (show) showStatusBar() else hideStatusBar()
+                    }
+                }
+
+                override fun onFontChanged() {
+                    requireActivity().runOnUiThread {
+                        applyTerminalTheme(TerminalTheme.resolve(prefs))
+                    }
+                }
+
+                override fun onPickFontFile() {
+                    requireActivity().runOnUiThread {
+                        try {
+                            selectFontLauncher.launch(arrayOf("*/*"))
+                        } catch (e: Exception) {
+                            terminalLogAdapter?.addItem(TerminalLogItem("Could not open file picker: ${e.message}", TerminalItemType.ERROR))
+                        }
+                    }
+                }
+
+                override fun onPickCustomColor(slotKey: String, slotLabel: String, currentHex: String) {
+                    requireActivity().runOnUiThread {
+                        showCustomColorPickerDialog(slotKey, slotLabel, currentHex)
+                    }
+                }
+
+                private var lastGameGlowState = false
+
+                override fun onFluidFullScreenFrame(active: Boolean, content: CharSequence?) {
+                    requireActivity().runOnUiThread {
+                        if (!isAdded) return@runOnUiThread
+                        fluidBackCallback.isEnabled = active
+                        val isGame = active && (terminalCommandHandler?.isInteractiveGameRunning() == true)
+                        if (isGame != lastGameGlowState) {
+                            lastGameGlowState = isGame
+                            terminalKeyboardView?.setGameArrowGlow(isGame)
+                        }
+                        val overlay = binding.fluidFullScreenOverlay ?: return@runOnUiThread
+                        val tv = binding.tvFluidFullScreen ?: return@runOnUiThread
+                        if (!active) {
+                            overlay.visibility = View.GONE
+                            binding.rvTerminalLog.visibility = View.VISIBLE
+                            return@runOnUiThread
+                        }
+                        if (overlay.visibility != View.VISIBLE) {
+                            val theme = TerminalTheme.resolve(prefs)
+                            val typeface = theme.resolveTypeface(requireContext(), prefs.terminalFont)
+                            val fontStyle = if (prefs.terminalFontBold) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+                            tv.setTypeface(typeface, fontStyle)
+                            tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, prefs.terminalFontSize.toFloat())
+                            TerminalTheme.applyTextShadow(tv, prefs.terminalFontShadow)
+                            binding.rvTerminalLog.visibility = View.INVISIBLE
+                            overlay.visibility = View.VISIBLE
+                        }
+                        if (content != null) {
+                            tv.text = content
+                        }
+                    }
+                }
+
+                override fun getFluidFullScreenGridSize(): Pair<Int, Int>? {
+                    val tv = binding.tvFluidFullScreen ?: return null
+                    val logView = binding.rvTerminalLog
+                    val w = when {
+                        tv.width > 0 -> tv.width - tv.paddingLeft - tv.paddingRight
+                        logView.width > 0 -> logView.width
+                        else -> resources.displayMetrics.widthPixels - 32.dpToPx()
+                    }
+                    val h = when {
+                        tv.height > 0 -> tv.height - tv.paddingTop - tv.paddingBottom
+                        logView.height > 0 -> logView.height
+                        else -> (resources.displayMetrics.heightPixels * 0.45f).toInt()
+                    }
+                    val charW = tv.paint.measureText("M").coerceAtLeast(10f)
+                    val lineH = tv.lineHeight.takeIf { it > 0 }?.toFloat() ?: (tv.textSize * 1.15f).coerceAtLeast(16f)
+                    val cols = (w / charW).toInt().coerceIn(24, 96)
+                    val rows = (h / lineH).toInt().coerceIn(10, 72)
+                    return cols to rows
+                }
             }
         )
+
+        binding.tvFluidFullScreen?.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    val w = v.width.coerceAtLeast(1).toFloat()
+                    val h = v.height.coerceAtLeast(1).toFloat()
+                    terminalCommandHandler?.injectFluidTouch(event.x / w, event.y / h)
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (terminalCommandHandler?.isTetrisRunning() != true) {
+                        val w = v.width.coerceAtLeast(1).toFloat()
+                        val h = v.height.coerceAtLeast(1).toFloat()
+                        terminalCommandHandler?.injectFluidTouch(event.x / w, event.y / h)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
 
         // Warm up the contact cache in background immediately after terminal init
         // so the first "wa" / "call" suggestion is instant instead of blocking main thread
         terminalCommandHandler?.preloadContactsAsync()
+        if (isResumed) {
+            terminalCommandHandler?.setTerminalResumed(true)
+        }
 
         binding.etTerminalInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_NULL) {
@@ -1179,16 +1327,28 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.etTerminalInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                // Debounce: cancel any pending refresh and schedule a new one after 80ms
+                terminalCommandHandler?.notifyUserActivity()
+                // Debounce: cancel any pending refresh and schedule a new one after 25ms
                 suggestionDebounceHandler.removeCallbacks(suggestionDebounceRunnable)
-                suggestionDebounceHandler.postDelayed(suggestionDebounceRunnable, 80L)
+                suggestionDebounceHandler.postDelayed(suggestionDebounceRunnable, 25L)
             }
-            override fun afterTextChanged(s: Editable?) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (s != null && terminalCommandHandler?.isInteractiveGameRunning() == true) {
+                    val spaceIdx = s.indexOf(' ')
+                    if (spaceIdx >= 0) {
+                        s.delete(spaceIdx, spaceIdx + 1)
+                        terminalCommandHandler?.handleGameSpaceAction()
+                    }
+                }
+            }
         })
 
         terminalKeyboardView = TerminalKeyboardView(
             rootView = binding.includedKeyboard.llKeyboardRoot,
             onSendInput = { text ->
+                if (text == " " && terminalCommandHandler?.handleGameSpaceAction() == true) {
+                    return@TerminalKeyboardView
+                }
                 val start = binding.etTerminalInput.selectionStart.coerceAtLeast(0)
                 val end = binding.etTerminalInput.selectionEnd.coerceAtLeast(0)
                 binding.etTerminalInput.text.replace(kotlin.math.min(start, end), kotlin.math.max(start, end), text)
@@ -1245,30 +1405,40 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
                 }
             },
             onUpPressed = {
-                terminalCommandHandler?.getPreviousCommand()?.let {
-                    binding.etTerminalInput.setText(it)
-                    binding.etTerminalInput.setSelection(it.length)
+                if (terminalCommandHandler?.handleGameUpAction() != true) {
+                    terminalCommandHandler?.getPreviousCommand()?.let {
+                        binding.etTerminalInput.setText(it)
+                        binding.etTerminalInput.setSelection(it.length)
+                    }
                 }
             },
             onDownPressed = {
-                terminalCommandHandler?.getNextCommand()?.let {
-                    binding.etTerminalInput.setText(it)
-                    binding.etTerminalInput.setSelection(it.length)
+                if (terminalCommandHandler?.handleGameDownAction() != true) {
+                    terminalCommandHandler?.getNextCommand()?.let {
+                        binding.etTerminalInput.setText(it)
+                        binding.etTerminalInput.setSelection(it.length)
+                    }
                 }
             },
             onLeftPressed = {
-                val pos = (binding.etTerminalInput.selectionStart - 1).coerceAtLeast(0)
-                binding.etTerminalInput.setSelection(pos)
+                if (terminalCommandHandler?.handleGameNudge(-0.08f) != true) {
+                    val pos = (binding.etTerminalInput.selectionStart - 1).coerceAtLeast(0)
+                    binding.etTerminalInput.setSelection(pos)
+                }
             },
             onRightPressed = {
-                val pos = (binding.etTerminalInput.selectionStart + 1).coerceAtMost(binding.etTerminalInput.text?.length ?: 0)
-                binding.etTerminalInput.setSelection(pos)
+                if (terminalCommandHandler?.handleGameNudge(0.08f) != true) {
+                    val pos = (binding.etTerminalInput.selectionStart + 1).coerceAtMost(binding.etTerminalInput.text?.length ?: 0)
+                    binding.etTerminalInput.setSelection(pos)
+                }
             },
             onEscPressed = {
                 if (terminalCommandHandler?.isLiveStatsRunning() == true) {
                     terminalCommandHandler?.stopLiveStats()
                 } else if (terminalCommandHandler?.isHackAnimRunning() == true) {
                     terminalCommandHandler?.stopHackAnim()
+                } else if (terminalCommandHandler?.isTimerRunning() == true) {
+                    terminalCommandHandler?.stopTerminalTimer()
                 } else {
                     val mpRoot = binding.includedMusicPlayer?.llMusicPlayerRoot
                     if (mpRoot != null && mpRoot.visibility == View.VISIBLE) {
@@ -1332,25 +1502,12 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             terminalCommandHandler?.execute("stats")
         }
 
-        fun updateKeyboardVisibility(visible: Boolean) {
-            binding.includedKeyboard.llKeyboardRoot.visibility = if (visible) View.VISIBLE else View.GONE
-            binding.btnToggleKeyboard.text = if (visible) "[KB]" else "[kb]"
-            binding.etTerminalInput.showSoftInputOnFocus = !visible
-            if (visible) {
-                binding.etTerminalInput.hideKeyboard()
-            } else {
-                binding.etTerminalInput.requestFocus()
-                binding.etTerminalInput.showKeyboard()
-            }
-            updateTerminalInsets()
-        }
-
-        updateKeyboardVisibility(prefs.terminalKeyboardVisible)
+        updateTerminalKeyboardVisibility(prefs.terminalKeyboardVisible)
         setupMusicPlayerUI()
 
         binding.btnToggleKeyboard.setOnClickListener {
             prefs.terminalKeyboardVisible = !prefs.terminalKeyboardVisible
-            updateKeyboardVisibility(prefs.terminalKeyboardVisible)
+            updateTerminalKeyboardVisibility(prefs.terminalKeyboardVisible)
         }
 
         binding.tvTerminalPrompt.setOnLongClickListener {
@@ -1369,7 +1526,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             }
         }
 
-        refreshSuggestions()
+        refreshSuggestionsAsync()
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.terminalLayout) { _, windowInsets ->
             val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
@@ -1414,6 +1571,20 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         terminalCommandHandler?.addNotification(record)
     }
 
+    private fun updateTerminalKeyboardVisibility(visible: Boolean) {
+        if (_binding == null) return
+        binding.includedKeyboard.llKeyboardRoot.visibility = if (visible) View.VISIBLE else View.GONE
+        binding.btnToggleKeyboard.text = if (visible) "[KB]" else "[kb]"
+        binding.etTerminalInput.showSoftInputOnFocus = !visible
+        if (visible) {
+            binding.etTerminalInput.hideKeyboard()
+        } else {
+            binding.etTerminalInput.requestFocus()
+            binding.etTerminalInput.showKeyboard()
+        }
+        updateTerminalInsets()
+    }
+
     private fun refreshSuggestions() {
         // Immediate synchronous refresh — used for pinned-app updates and direct calls
         if (!isTerminalInitialized) return
@@ -1451,7 +1622,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             .setItems(appNames) { _, which ->
                 val selected = apps[which]
                 terminalCommandHandler?.pinApp(selected.appLabel)
-                refreshSuggestions()
+                refreshSuggestionsAsync()
                 Toast.makeText(requireContext(), "Pinned ${selected.appLabel}", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
@@ -1462,7 +1633,13 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         terminalLogAdapter?.setTheme(theme)
         terminalSuggestionAdapter?.setTheme(theme)
         terminalKeyboardView?.applyTheme(theme)
-        binding.terminalLayout.setBackgroundColor(theme.bgColor)
+        val terminalBgColor = if (prefs.terminalWallpaper) {
+            val overlayAlpha = ((100 - prefs.terminalWallpaperOpacity.coerceIn(0, 100)) * 255 / 100)
+            androidx.core.graphics.ColorUtils.setAlphaComponent(theme.bgColor, overlayAlpha)
+        } else {
+            theme.bgColor
+        }
+        binding.terminalLayout.setBackgroundColor(terminalBgColor)
         binding.tcTerminalClock.setTextColor(theme.accentColor)
         binding.tcTerminalDate.setTextColor(theme.secondaryColor)
         binding.btnToggleMode.setTextColor(theme.promptColor)
@@ -1500,8 +1677,60 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         binding.etTerminalInput.setHintTextColor(theme.secondaryColor)
         binding.btnToggleKeyboard.setTextColor(theme.accentColor)
 
+        val typeface = theme.resolveTypeface(requireContext(), prefs.terminalFont)
+        val fontSizeSp = prefs.terminalFontSize
+        val fontDarkness = prefs.terminalFontDarkness
+        val fontBold = prefs.terminalFontBold
+        val fontShadow = prefs.terminalFontShadow
+        val fontStyle = if (fontBold) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+        fun dim(c: Int) = TerminalTheme.applyFontDarkness(c, fontDarkness)
+        terminalLogAdapter?.setFont(prefs.terminalFont, fontSizeSp, fontDarkness, fontBold, fontShadow)
+        terminalSuggestionAdapter?.setFont(prefs.terminalFont, fontSizeSp, fontDarkness, fontBold, fontShadow)
+        binding.tcTerminalClock.setTextColor(dim(theme.accentColor))
+        binding.tcTerminalDate.setTextColor(dim(theme.secondaryColor))
+        binding.btnToggleMode.setTextColor(dim(theme.promptColor))
+        binding.etTerminalInput.setTextColor(dim(theme.textColor))
+        binding.etTerminalInput.setHintTextColor(dim(theme.secondaryColor))
+        binding.btnToggleKeyboard.setTextColor(dim(theme.accentColor))
+        binding.tcTerminalClock.typeface = typeface
+        binding.tcTerminalDate.typeface = typeface
+        binding.btnToggleMode.typeface = typeface
+        binding.tvTerminalPrompt.setTypeface(typeface, fontStyle)
+        binding.tvTerminalPrompt.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, (fontSizeSp + 1).toFloat())
+        binding.etTerminalInput.setTypeface(typeface, fontStyle)
+        binding.etTerminalInput.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, (fontSizeSp + 1).toFloat())
+        binding.btnToggleKeyboard.typeface = typeface
+        TerminalTheme.applyTextShadow(binding.tcTerminalClock, fontShadow)
+        TerminalTheme.applyTextShadow(binding.tcTerminalDate, fontShadow)
+        TerminalTheme.applyTextShadow(binding.btnToggleMode, fontShadow)
+        TerminalTheme.applyTextShadow(binding.tvTerminalPrompt, fontShadow)
+        TerminalTheme.applyTextShadow(binding.etTerminalInput, fontShadow)
+        TerminalTheme.applyTextShadow(binding.btnToggleKeyboard, fontShadow)
+        binding.tvLabelCpu?.typeface = typeface
+        binding.tvStatCpu?.typeface = typeface
+        binding.tvLabelGpu?.typeface = typeface
+        binding.tvStatGpu?.typeface = typeface
+        binding.tvLabelRam?.typeface = typeface
+        binding.tvStatRam?.typeface = typeface
+        binding.tvLabelUsage?.typeface = typeface
+        binding.tvStatUsage?.typeface = typeface
+
         binding.includedMusicPlayer?.let { mp ->
-            mp.llMusicPlayerRoot.setBackgroundColor(theme.bgColor)
+            mp.llMusicPlayerRoot.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            mp.tvMusicHeaderTitle.typeface = typeface
+            mp.btnMusicEsc.typeface = typeface
+            mp.tvMusicTitle.typeface = typeface
+            mp.tvMusicArtist.typeface = typeface
+            mp.tvMusicSoundWave.typeface = typeface
+            mp.tvMusicTimeElapsed.typeface = typeface
+            mp.tvMusicTimeTotal.typeface = typeface
+            mp.btnMusicPrev.typeface = typeface
+            mp.btnMusicPlayPause.typeface = typeface
+            mp.btnMusicNext.typeface = typeface
+            mp.btnMusicLoop.typeface = typeface
+            mp.btnMusicShuffle.typeface = typeface
+            mp.btnMusicFolder.typeface = typeface
+            mp.tvMusicStatusTip.typeface = typeface
             mp.tvMusicHeaderTitle.setTextColor(theme.accentColor)
             mp.btnMusicEsc.setTextColor(theme.promptColor)
             mp.tvMusicTitle.setTextColor(theme.textColor)
@@ -1517,6 +1746,82 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             mp.btnMusicFolder.setTextColor(theme.secondaryColor)
             mp.tvMusicStatusTip.setTextColor(theme.secondaryColor)
         }
+    }
+
+    private fun showCustomColorPickerDialog(slotKey: String, slotLabel: String, currentHex: String) {
+        val presets = listOf(
+            "#000000" to "Pure Black",
+            "#08141E" to "Kali Navy",
+            "#0A0F0A" to "Matrix Dark",
+            "#1A1B26" to "Tokyo Night",
+            "#282A36" to "Dracula",
+            "#FFFFFF" to "Pure White",
+            "#E6F1F8" to "Ice White",
+            "#00FF66" to "Matrix Green",
+            "#50FA7B" to "Neon Mint",
+            "#00D4FF" to "Electric Cyan",
+            "#4DA6FF" to "Kali Blue",
+            "#FF2E4C" to "Crimson Red",
+            "#FF5555" to "Coral Red",
+            "#FFB000" to "Retro Amber",
+            "#FFD700" to "Gold",
+            "#BD93F9" to "Purple",
+            "#FF79C6" to "Hot Pink",
+            "#6272A4" to "Slate Dim"
+        )
+        val container = android.widget.LinearLayout(requireContext()).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(40, 24, 40, 8)
+        }
+        val hexInput = EditText(requireContext()).apply {
+            setText(currentHex)
+            hint = "#RRGGBB"
+            setSelection(text.length)
+        }
+        container.addView(hexInput)
+
+        val grid = android.widget.GridLayout(requireContext()).apply {
+            columnCount = 6
+            setPadding(0, 20, 0, 8)
+        }
+        var dialogRef: AlertDialog? = null
+        val sizePx = (40 * resources.displayMetrics.density).toInt()
+        val marginPx = (4 * resources.displayMetrics.density).toInt()
+        for ((hex, _) in presets) {
+            val swatch = View(requireContext()).apply {
+                val bg = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = 12f
+                    setColor(android.graphics.Color.parseColor(hex))
+                    setStroke(2, android.graphics.Color.GRAY)
+                }
+                background = bg
+                layoutParams = android.widget.GridLayout.LayoutParams().apply {
+                    width = sizePx
+                    height = sizePx
+                    setMargins(marginPx, marginPx, marginPx, marginPx)
+                }
+                setOnClickListener {
+                    terminalCommandHandler?.setCustomColorSlot(slotKey, hex)
+                    dialogRef?.dismiss()
+                }
+            }
+            grid.addView(swatch)
+        }
+        container.addView(grid)
+
+        dialogRef = AlertDialog.Builder(requireContext())
+            .setTitle("Pick $slotLabel Color")
+            .setView(container)
+            .setPositiveButton("Apply Hex") { _, _ ->
+                val typed = hexInput.text.toString().trim()
+                if (typed.isNotEmpty()) {
+                    terminalCommandHandler?.setCustomColorSlot(slotKey, typed)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialogRef.show()
     }
 
     private fun setupMusicPlayerUI() {
@@ -1766,7 +2071,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 1002) {
-            refreshSuggestions()
+            refreshSuggestionsAsync()
         }
     }
 
@@ -1792,6 +2097,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             }
             isReceiverRegistered = false
         }
+        suggestionDebounceHandler.removeCallbacksAndMessages(null)
         terminalCommandHandler?.destroy()
         super.onDestroyView()
         isTerminalInitialized = false

@@ -32,6 +32,7 @@ import app.olauncher.helper.isPackageInstalled
 import app.olauncher.helper.isPrivateSpaceLocked
 import app.olauncher.helper.showToast
 import app.olauncher.helper.usageStats.EventLogWrapper
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
@@ -394,10 +395,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var getAppListJob: Job? = null
+    private var lastAppListIncludeHidden: Boolean = false
+    private var lastAppListCompletedAt: Long = 0L
+
     fun getAppList(includeHiddenApps: Boolean = false) {
-        viewModelScope.launch {
+        if (getAppListJob?.isActive == true && lastAppListIncludeHidden == includeHiddenApps) return
+        if (appList.value != null && lastAppListIncludeHidden == includeHiddenApps &&
+            (System.currentTimeMillis() - lastAppListCompletedAt) < 500L
+        ) {
+            return
+        }
+        getAppListJob?.cancel()
+        lastAppListIncludeHidden = includeHiddenApps
+        getAppListJob = viewModelScope.launch {
             val apps = getAppsList(appContext, prefs, includeRegularApps = true, includeHiddenApps)
             appList.value = apps
+            lastAppListCompletedAt = System.currentTimeMillis()
         }
         getPrivateSpaceAppList()
     }

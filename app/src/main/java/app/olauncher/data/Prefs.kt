@@ -59,6 +59,29 @@ class Prefs(context: Context) {
     private val TERMINAL_MUSIC_LOOP = "TERMINAL_MUSIC_LOOP"
     private val TERMINAL_MUSIC_BACKEND = "TERMINAL_MUSIC_BACKEND"
     private val TERMINAL_KEYCAPS = "TERMINAL_KEYCAPS"
+    private val TERMINAL_KEYCAP_TARGETS = "TERMINAL_KEYCAP_TARGETS"
+    private val TERMINAL_WALLPAPER = "TERMINAL_WALLPAPER"
+    private val TERMINAL_WALLPAPER_OPACITY = "TERMINAL_WALLPAPER_OPACITY"
+    private val TERMINAL_FONT = "TERMINAL_FONT"
+    private val TERMINAL_FONT_SIZE = "TERMINAL_FONT_SIZE"
+    private val TERMINAL_FONT_DARKNESS = "TERMINAL_FONT_DARKNESS"
+    private val TERMINAL_FONT_BOLD = "TERMINAL_FONT_BOLD"
+    private val TERMINAL_FONT_SHADOW = "TERMINAL_FONT_SHADOW"
+    private val TERMINAL_CUSTOM_PALETTE = "TERMINAL_CUSTOM_PALETTE"
+    private val TERMINAL_PROMPT_STYLE = "TERMINAL_PROMPT_STYLE"
+    private val TERMINAL_HACK_SCREENSAVER = "TERMINAL_HACK_SCREENSAVER"
+    private val TERMINAL_HACK_SCREENSAVER_SEC = "TERMINAL_HACK_SCREENSAVER_SEC"
+    private val TERMINAL_HACK_SCREENSAVER_MODE = "TERMINAL_HACK_SCREENSAVER_MODE"
+    private val TERMINAL_COMMAND_HISTORY = "TERMINAL_COMMAND_HISTORY"
+    private val TERMINAL_UFO_HIGH_SCORE = "TERMINAL_UFO_HIGH_SCORE"
+    private val TERMINAL_DINO_HIGH_SCORE = "TERMINAL_DINO_HIGH_SCORE"
+    private val TERMINAL_BLOXX_HIGH_SCORE = "TERMINAL_BLOXX_HIGH_SCORE"
+    private val TERMINAL_TETRIS_HIGH_SCORE = "TERMINAL_TETRIS_HIGH_SCORE"
+    private val TERMINAL_MUTED = "TERMINAL_MUTED"
+    private val TERMINAL_MUSIC_LAST_PATH = "TERMINAL_MUSIC_LAST_PATH"
+    private val TERMINAL_MUSIC_LAST_INDEX = "TERMINAL_MUSIC_LAST_INDEX"
+    private val TERMINAL_MUSIC_LAST_POS_MS = "TERMINAL_MUSIC_LAST_POS_MS"
+    private val TERMINAL_MUSIC_WAS_PLAYING = "TERMINAL_MUSIC_WAS_PLAYING"
 
     private val APP_NAME_1 = "APP_NAME_1"
     private val APP_NAME_2 = "APP_NAME_2"
@@ -715,4 +738,96 @@ class Prefs(context: Context) {
     var terminalKeycaps: String
         get() = prefs.getString(TERMINAL_KEYCAPS, "") ?: ""
         set(value) = prefs.edit { putString(TERMINAL_KEYCAPS, value) }
+
+    var terminalKeycapTargets: String
+        get() = prefs.getString(TERMINAL_KEYCAP_TARGETS, "") ?: ""
+        set(value) = prefs.edit { putString(TERMINAL_KEYCAP_TARGETS, value) }
+
+    var terminalWallpaper: Boolean
+        get() = prefs.getBoolean(TERMINAL_WALLPAPER, true)
+        set(value) = prefs.edit { putBoolean(TERMINAL_WALLPAPER, value) }
+
+    var terminalWallpaperOpacity: Int
+        get() = prefs.getInt(TERMINAL_WALLPAPER_OPACITY, 35)
+        set(value) = prefs.edit { putInt(TERMINAL_WALLPAPER_OPACITY, value.coerceIn(0, 100)) }
+
+    var terminalFont: String
+        get() = prefs.getString(TERMINAL_FONT, "theme") ?: "theme"
+        set(value) = prefs.edit { putString(TERMINAL_FONT, value) }
+
+    var terminalFontSize: Int
+        get() = prefs.getInt(TERMINAL_FONT_SIZE, 13)
+        set(value) = prefs.edit { putInt(TERMINAL_FONT_SIZE, value.coerceIn(8, 28)) }
+
+    var terminalFontDarkness: Int
+        get() = prefs.getInt(TERMINAL_FONT_DARKNESS, 0)
+        set(value) = prefs.edit { putInt(TERMINAL_FONT_DARKNESS, value.coerceIn(0, 90)) }
+
+    var terminalFontBold: Boolean
+        get() = prefs.getBoolean(TERMINAL_FONT_BOLD, false)
+        set(value) = prefs.edit { putBoolean(TERMINAL_FONT_BOLD, value) }
+
+    var terminalFontShadow: Int
+        get() = prefs.getInt(TERMINAL_FONT_SHADOW, 0)
+        set(value) = prefs.edit { putInt(TERMINAL_FONT_SHADOW, value.coerceIn(0, 100)) }
+
+    var terminalCustomPalette: String
+        get() = prefs.getString(TERMINAL_CUSTOM_PALETTE, "") ?: ""
+        set(value) = prefs.edit { putString(TERMINAL_CUSTOM_PALETTE, value) }
+
+    var terminalPromptStyle: String
+        get() = prefs.getString(TERMINAL_PROMPT_STYLE, "classic") ?: "classic"
+        set(value) = prefs.edit { putString(TERMINAL_PROMPT_STYLE, value) }
+
+    var terminalHackScreensaver: Boolean
+        get() = prefs.getBoolean(TERMINAL_HACK_SCREENSAVER, false)
+        set(value) = prefs.edit { putBoolean(TERMINAL_HACK_SCREENSAVER, value) }
+
+    var terminalHackScreensaverSec: Int
+        get() = prefs.getInt(TERMINAL_HACK_SCREENSAVER_SEC, 15)
+        set(value) = prefs.edit { putInt(TERMINAL_HACK_SCREENSAVER_SEC, value.coerceIn(5, 600)) }
+
+    var terminalHackScreensaverMode: String
+        get() = prefs.getString(TERMINAL_HACK_SCREENSAVER_MODE, "fluid") ?: "fluid"
+        set(value) = prefs.edit { putString(TERMINAL_HACK_SCREENSAVER_MODE, value) }
+
+    var terminalCommandHistory: String
+        get() = prefs.getString(TERMINAL_COMMAND_HISTORY, "") ?: ""
+        set(value) = prefs.edit { putString(TERMINAL_COMMAND_HISTORY, value) }
+
+    var terminalUfoHighScore: Int
+        get() = prefs.getInt(TERMINAL_UFO_HIGH_SCORE, 0)
+        set(value) = prefs.edit { putInt(TERMINAL_UFO_HIGH_SCORE, value.coerceAtLeast(0)) }
+
+    var terminalDinoHighScore: Int
+        get() = prefs.getInt(TERMINAL_DINO_HIGH_SCORE, 0)
+        set(value) = prefs.edit { putInt(TERMINAL_DINO_HIGH_SCORE, value.coerceAtLeast(0)) }
+
+    var terminalBloxxHighScore: Int
+        get() = prefs.getInt(TERMINAL_BLOXX_HIGH_SCORE, 0)
+        set(value) = prefs.edit { putInt(TERMINAL_BLOXX_HIGH_SCORE, value.coerceAtLeast(0)) }
+
+    var terminalTetrisHighScore: Int
+        get() = prefs.getInt(TERMINAL_TETRIS_HIGH_SCORE, 0)
+        set(value) = prefs.edit { putInt(TERMINAL_TETRIS_HIGH_SCORE, value.coerceAtLeast(0)) }
+
+    var terminalMuted: Boolean
+        get() = prefs.getBoolean(TERMINAL_MUTED, false)
+        set(value) = prefs.edit { putBoolean(TERMINAL_MUTED, value) }
+
+    var terminalMusicLastPath: String
+        get() = prefs.getString(TERMINAL_MUSIC_LAST_PATH, "") ?: ""
+        set(value) = prefs.edit { putString(TERMINAL_MUSIC_LAST_PATH, value) }
+
+    var terminalMusicLastIndex: Int
+        get() = prefs.getInt(TERMINAL_MUSIC_LAST_INDEX, -1)
+        set(value) = prefs.edit { putInt(TERMINAL_MUSIC_LAST_INDEX, value) }
+
+    var terminalMusicLastPosMs: Long
+        get() = prefs.getLong(TERMINAL_MUSIC_LAST_POS_MS, 0L)
+        set(value) = prefs.edit { putLong(TERMINAL_MUSIC_LAST_POS_MS, value.coerceAtLeast(0L)) }
+
+    var terminalMusicWasPlaying: Boolean
+        get() = prefs.getBoolean(TERMINAL_MUSIC_WAS_PLAYING, false)
+        set(value) = prefs.edit { putBoolean(TERMINAL_MUSIC_WAS_PLAYING, value) }
 }

@@ -175,6 +175,22 @@ class TerminalMusicManager private constructor(private val appContext: Context) 
         listeners.remove(listener)
     }
 
+    private var pendingRestoreSeekMs: Long = 0L
+    private var hasAttemptedAutoRestore: Boolean = false
+
+    private fun savePlaybackState(playing: Boolean = isPlaying, posMs: Long? = null) {
+        if (backend == MusicBackend.MUSICOLET) return
+        val actualPos = posMs ?: try {
+            mediaPlayer?.currentPosition?.toLong() ?: pendingRestoreSeekMs
+        } catch (_: Exception) {
+            pendingRestoreSeekMs
+        }
+        prefs.terminalMusicLastIndex = currentIndex
+        prefs.terminalMusicLastPath = getCurrentTrack()?.filePath ?: prefs.terminalMusicLastPath
+        prefs.terminalMusicLastPosMs = actualPos.coerceAtLeast(0L)
+        prefs.terminalMusicWasPlaying = playing
+    }
+
     // Animation & Progress Runnable
     private var animTick = 0
     private val waveBlocks = charArrayOf(' ', ' ', '▂', '▃', '▄', '▅', '▆', '▇', '█')
@@ -216,6 +232,9 @@ class TerminalMusicManager private constructor(private val appContext: Context) 
                     l.onProgressUpdate(pos, dur)
                     l.onSoundWaveUpdate(waveString)
                 }
+                if (animTick % 20 == 0 && backend == MusicBackend.STANDALONE) {
+                    savePlaybackState(playing = true, posMs = pos)
+                }
                 mainHandler.postDelayed(this, 65L) // ~15 FPS
             } else {
                 val flatWave = " ".repeat(numBands)
@@ -230,18 +249,25 @@ class TerminalMusicManager private constructor(private val appContext: Context) 
     private var lastDiscoverTime: Long = 0L
 
     init {
-        if (isMusicoletInstalled()) {
-            initMusicoletIntegration()
-        }
-        var count = scanMusicFolder(currentFolder)
-        if (count == 0) {
-            val discovered = discoverAudioFolders(forceRefresh = true)
-            val best = discovered.firstOrNull { it.trackCount > 0 }
-            if (best != null) {
-                prefs.terminalMusicFolder = best.path
-                scanMusicFolder(best.path)
+        Thread {
+            if (isMusicoletInstalled()) {
+                mainHandler.post { initMusicoletIntegration() }
             }
-        }
+            val currentFolder = prefs.terminalMusicFolder
+            val count = scanMusicFolder(currentFolder)
+            if (count == 0) {
+                val discovered = discoverAudioFolders(forceRefresh = true)
+                val best = discovered.firstOrNull { it.trackCount > 0 }
+                if (best != null) {
+                    prefs.terminalMusicFolder = best.path
+                    scanMusicFolder(best.path)
+                }
+            }
+            mainHandler.post {
+                notifyTrackChanged()
+                notifyStateChanged()
+            }
+        }.start()
     }
 
     // ==========================================
@@ -597,13 +623,34 @@ class TerminalMusicManager private constructor(private val appContext: Context) 
         playlist.sortBy { it.title.lowercase() }
         buildShuffleIndices()
 
-        if (currentIndex >= playlist.size) {
+        var restoredPos = 0L
+        var shouldAutoResume = false
+        if (playlist.isNotEmpty() && currentIndex < 0) {
+            val savedPath = prefs.terminalMusicLastPath
+            val pathIdx = if (savedPath.isNotBlank()) playlist.indexOfFirst { it.filePath == savedPath } else -1
+            val savedIdx = if (pathIdx >= 0) pathIdx else prefs.terminalMusicLastIndex.coerceIn(0, playlist.size - 1)
+            currentIndex = savedIdx
+            restoredPos = prefs.terminalMusicLastPosMs.coerceAtLeast(0L)
+            pendingRestoreSeekMs = restoredPos
+            if (!hasAttemptedAutoRestore && prefs.terminalMusicWasPlaying && backend == MusicBackend.STANDALONE) {
+                hasAttemptedAutoRestore = true
+                shouldAutoResume = true
+            }
+        } else if (currentIndex >= playlist.size) {
             currentIndex = if (playlist.isNotEmpty()) 0 else -1
         }
 
-        for (l in listeners) {
-            l.onFolderScanned(playlist.size, folderPath)
-            l.onTrackChanged(getCurrentTrack(), isPlaying)
+        mainHandler.post {
+            for (l in listeners) {
+                l.onFolderScanned(playlist.size, folderPath)
+                l.onTrackChanged(getCurrentTrack(), isPlaying)
+                if (restoredPos > 0L && !shouldAutoResume) {
+                    l.onProgressUpdate(restoredPos, getCurrentTrack()?.durationMs ?: 0L)
+                }
+            }
+            if (shouldAutoResume && currentIndex >= 0) {
+                playTrack(currentIndex, restoredPos)
+            }
         }
         return playlist.size
     }
@@ -674,7 +721,7 @@ class TerminalMusicManager private constructor(private val appContext: Context) 
     // Playback Controls (Unified)
     // ==========================================
 
-    fun playTrack(index: Int) {
+    fun playTrack(index: Int, startPosMs: Long = 0L) {
         if (backend == MusicBackend.MUSICOLET) {
             // Musicolet uses its own queue, resume playback
             togglePlayPause()
@@ -684,7 +731,9 @@ class TerminalMusicManager private constructor(private val appContext: Context) 
         if (playlist.isEmpty()) return
         val targetIdx = index.coerceIn(0, playlist.size - 1)
         currentIndex = targetIdx
+        pendingRestoreSeekMs = 0L
         val track = playlist[currentIndex]
+        savePlaybackState(playing = true, posMs = startPosMs)
 
         try {
             mediaPlayer?.release()
@@ -703,6 +752,11 @@ class TerminalMusicManager private constructor(private val appContext: Context) 
                     setDataSource(track.filePath)
                 }
                 setOnPreparedListener { mp ->
+                    if (startPosMs > 0L) {
+                        val dur = try { mp.duration.toLong() } catch (_: Exception) { 0L }
+                        val seekTarget = if (dur > 0L) startPosMs.coerceIn(0L, dur).toInt() else startPosMs.toInt()
+                        try { mp.seekTo(seekTarget) } catch (_: Exception) {}
+                    }
                     mp.start()
                     _isPlaying = true
                     startForegroundService()
@@ -748,7 +802,8 @@ class TerminalMusicManager private constructor(private val appContext: Context) 
         val player = mediaPlayer
         if (player == null) {
             if (playlist.isNotEmpty()) {
-                playTrack(if (currentIndex >= 0) currentIndex else 0)
+                val idx = if (currentIndex >= 0) currentIndex else 0
+                playTrack(idx, pendingRestoreSeekMs)
             }
             return
         }
@@ -756,12 +811,14 @@ class TerminalMusicManager private constructor(private val appContext: Context) 
         if (player.isPlaying) {
             player.pause()
             _isPlaying = false
+            savePlaybackState(playing = false)
             mainHandler.removeCallbacks(updateRunnable)
             notifyStateChanged()
             updateForegroundService()
         } else {
             player.start()
             _isPlaying = true
+            savePlaybackState(playing = true)
             mainHandler.removeCallbacks(updateRunnable)
             mainHandler.post(updateRunnable)
             notifyStateChanged()
@@ -831,6 +888,8 @@ class TerminalMusicManager private constructor(private val appContext: Context) 
             Log.e(TAG, "Error stopping media player: ${e.message}")
         }
         _isPlaying = false
+        pendingRestoreSeekMs = 0L
+        savePlaybackState(playing = false, posMs = 0L)
         mainHandler.removeCallbacks(updateRunnable)
         notifyStateChanged()
         stopForegroundService()
@@ -846,6 +905,7 @@ class TerminalMusicManager private constructor(private val appContext: Context) 
 
         try {
             mediaPlayer?.seekTo(positionMs.toInt())
+            savePlaybackState(posMs = positionMs)
         } catch (e: Exception) {
             Log.e(TAG, "Error seeking: ${e.message}")
         }

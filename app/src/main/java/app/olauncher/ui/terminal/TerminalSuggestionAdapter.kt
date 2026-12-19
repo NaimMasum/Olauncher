@@ -21,6 +21,36 @@ class TerminalSuggestionAdapter(
 ) : RecyclerView.Adapter<TerminalSuggestionAdapter.ViewHolder>() {
 
     private val suggestions = ArrayList<TerminalSuggestion>()
+    private var cachedTypeface: android.graphics.Typeface? = null
+    private var cachedFontResId: Int? = Int.MIN_VALUE
+    private var currentFontId: String = "theme"
+    private var currentFontSizeSp: Int = 12
+    private var currentFontDarkness: Int = 0
+    private var currentFontBold: Boolean = false
+    private var currentFontShadow: Int = 0
+
+    private fun getTypeface(context: android.content.Context): android.graphics.Typeface {
+        if (cachedFontResId != theme.fontResId || cachedTypeface == null) {
+            cachedFontResId = theme.fontResId
+            cachedTypeface = theme.resolveTypeface(context, currentFontId)
+        }
+        return cachedTypeface!!
+    }
+
+    fun setFont(fontId: String, fontSizeSp: Int, darknessPercent: Int = 0, isBold: Boolean = false, shadowPercent: Int = 0) {
+        val targetSize = (fontSizeSp - 1).coerceAtLeast(9)
+        if (this.currentFontId == fontId && this.currentFontSizeSp == targetSize &&
+            this.currentFontDarkness == darknessPercent && this.currentFontBold == isBold &&
+            this.currentFontShadow == shadowPercent
+        ) return
+        this.currentFontId = fontId
+        this.currentFontSizeSp = targetSize
+        this.currentFontDarkness = darknessPercent
+        this.currentFontBold = isBold
+        this.currentFontShadow = shadowPercent
+        this.cachedTypeface = null
+        notifyItemRangeChanged(0, suggestions.size)
+    }
 
     private var actionBg: GradientDrawable? = null
     private var pinnedBg: GradientDrawable? = null
@@ -54,6 +84,7 @@ class TerminalSuggestionAdapter(
     fun setTheme(newTheme: TerminalTheme) {
         if (this.theme == newTheme) return
         this.theme = newTheme
+        cachedFontResId = Int.MIN_VALUE
         rebuildDrawables()
         notifyItemRangeChanged(0, suggestions.size)
     }
@@ -99,18 +130,23 @@ class TerminalSuggestionAdapter(
         fun bind(suggestion: TerminalSuggestion) {
             boundSuggestion = suggestion
             binding.tvSuggestion.text = suggestion.displayText
+            val tf = getTypeface(binding.tvSuggestion.context)
+            val style = if (currentFontBold) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+            binding.tvSuggestion.setTypeface(tf, style)
+            binding.tvSuggestion.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, currentFontSizeSp.toFloat())
+            TerminalTheme.applyTextShadow(binding.tvSuggestion, currentFontShadow)
 
             when {
                 suggestion.isAction -> {
-                    binding.tvSuggestion.setTextColor(theme.promptColor)
+                    binding.tvSuggestion.setTextColor(TerminalTheme.applyFontDarkness(theme.promptColor, currentFontDarkness))
                     binding.tvSuggestion.background = actionBg?.constantState?.newDrawable()?.mutate() ?: actionBg
                 }
                 suggestion.isPinnedApp -> {
-                    binding.tvSuggestion.setTextColor(theme.textColor)
+                    binding.tvSuggestion.setTextColor(TerminalTheme.applyFontDarkness(theme.textColor, currentFontDarkness))
                     binding.tvSuggestion.background = pinnedBg?.constantState?.newDrawable()?.mutate() ?: pinnedBg
                 }
                 else -> {
-                    binding.tvSuggestion.setTextColor(theme.textColor)
+                    binding.tvSuggestion.setTextColor(TerminalTheme.applyFontDarkness(theme.textColor, currentFontDarkness))
                     binding.tvSuggestion.background = normalBg?.constantState?.newDrawable()?.mutate() ?: normalBg
                 }
             }

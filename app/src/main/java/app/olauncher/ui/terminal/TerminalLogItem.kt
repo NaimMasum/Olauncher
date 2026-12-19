@@ -17,5 +17,7 @@ data class TerminalLogItem(
     val type: TerminalItemType = TerminalItemType.OUTPUT,
     val appModel: AppModel.App? = null,
     val notificationId: Int? = null,
-    val canReply: Boolean = false
+    val canReply: Boolean = false,
+    val actionCommand: String? = null,
+    val textSizeSp: Float? = null
 )

@@ -172,7 +172,9 @@ class TerminalKeyboardView(
             // Replace the instantly-typed tapChar with holdChar or launch app if keycap assigned
             deleteLastChar()
             val handled = if (!isSymbolsMode) onKeyLongPressed(tapChar.lowercase()) else false
-            if (!handled) {
+            if (handled) {
+                animateKeycapTrigger(view)
+            } else {
                 appendChar(holdChar)
             }
         }
@@ -320,6 +322,7 @@ class TerminalKeyboardView(
                             longPressed = true
                             performFastHaptic(tv, isLong = true)
                             deleteLastChar()
+                            animateKeycapTrigger(tv)
                         }
                     }
                 }
@@ -546,7 +549,14 @@ class TerminalKeyboardView(
         ctrlNormalDrawable = createRippleDrawable(accessoryBgColor)
         ctrlActiveDrawable = createRippleDrawable(promptColor)
 
+        val typeface = theme.resolveTypeface(rootView.context)
+        val prefs = app.olauncher.data.Prefs(rootView.context)
+        val darkness = prefs.terminalFontDarkness
+        val shadowPct = prefs.terminalFontShadow
+        val fontStyle = if (prefs.terminalFontBold) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
         for (tv in allKeys) {
+            tv.setTypeface(typeface, fontStyle)
+            TerminalTheme.applyTextShadow(tv, shadowPct)
             val isAccessory = accessoryKeys.contains(tv)
             val isShiftKey = tv.id == R.id.key_shift
             val isSymKey = tv.id == R.id.key_sym
@@ -561,7 +571,12 @@ class TerminalKeyboardView(
                 isAccessory -> accentColor
                 else -> textColor
             }
-            tv.setTextColor(textCol)
+            val finalCol = if ((isShiftKey && isShifted) || (isSymKey && isSymbolsMode) || (isCtrlKey && isCtrlActive)) {
+                textCol
+            } else {
+                TerminalTheme.applyFontDarkness(textCol, darkness)
+            }
+            tv.setTextColor(finalCol)
 
             tv.background = when {
                 isShiftKey -> if (isShifted) shiftActiveDrawable else shiftNormalDrawable
@@ -572,6 +587,136 @@ class TerminalKeyboardView(
             }
         }
 
-        rootView.setBackgroundColor(theme.bgColor)
+        rootView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+    }
+
+    fun setGameArrowGlow(active: Boolean) {
+        val theme = currentTheme ?: TerminalTheme.resolve(app.olauncher.data.Prefs(rootView.context))
+        if (!active) {
+            applyTheme(theme)
+            return
+        }
+        val glowColor = theme.promptColor
+        val fillColor = androidx.core.graphics.ColorUtils.setAlphaComponent(glowColor, 95)
+        val strokePx = (2f * rootView.resources.displayMetrics.density).toInt().coerceAtLeast(2)
+        val arrowIds = intArrayOf(R.id.key_left, R.id.key_down, R.id.key_up, R.id.key_right)
+        for (id in arrowIds) {
+            val tv = rootView.findViewById<TextView>(id) ?: continue
+            val normalDrawable = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(fillColor)
+                setStroke(strokePx, glowColor)
+                cornerRadius = 10f
+            }
+            val rippleColor = ColorStateList.valueOf(glowColor and 0x55FFFFFF)
+            tv.background = RippleDrawable(rippleColor, normalDrawable, null)
+            tv.setTextColor(glowColor)
+            tv.setShadowLayer(14f, 0f, 0f, glowColor)
+        }
+    }
+
+    private fun animateKeycapTrigger(tv: TextView) {
+        playKeycapPopSound()
+        val theme = currentTheme ?: TerminalTheme.resolve(app.olauncher.data.Prefs(rootView.context))
+        val origBg = tv.background
+        val origTextColor = tv.currentTextColor
+        val prefs = app.olauncher.data.Prefs(rootView.context)
+        val shadowPct = prefs.terminalFontShadow
+        val strokePx = (2f * rootView.resources.displayMetrics.density).toInt().coerceAtLeast(2)
+        val evaluator = android.animation.ArgbEvaluator()
+
+        val animBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 10f
+        }
+        tv.background = animBg
+
+        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 480L
+            addUpdateListener { va ->
+                val f = va.animatedValue as Float
+                val colorBlend = if (f < 0.5f) {
+                    evaluator.evaluate(f * 2f, theme.promptColor, theme.accentColor) as Int
+                } else {
+                    evaluator.evaluate((f - 0.5f) * 2f, theme.accentColor, theme.errorColor) as Int
+                }
+                val alpha = ((1f - f) * 220f).toInt().coerceIn(0, 220)
+                animBg.setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(colorBlend, alpha))
+                animBg.setStroke(strokePx, androidx.core.graphics.ColorUtils.setAlphaComponent(colorBlend, (alpha + 35).coerceAtMost(255)))
+                tv.setTextColor(if (f < 0.45f) theme.bgColor else colorBlend)
+                tv.setShadowLayer(14f * (1f - f), 0f, 0f, colorBlend)
+                val s = 1f + 0.16f * kotlin.math.sin(f * Math.PI).toFloat()
+                tv.scaleX = s
+                tv.scaleY = s
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    tv.background = origBg
+                    tv.setTextColor(origTextColor)
+                    tv.scaleX = 1f
+                    tv.scaleY = 1f
+                    TerminalTheme.applyTextShadow(tv, shadowPct)
+                }
+                override fun onAnimationCancel(animation: android.animation.Animator) {
+                    onAnimationEnd(animation)
+                }
+            })
+            start()
+        }
+    }
+
+    private val keycapPopPcm: ShortArray by lazy {
+        val sampleRate = 22050
+        val count = (sampleRate * 0.032).toInt()
+        val buf = ShortArray(count)
+        var phaseBody = 0.0
+        var phaseClick = 0.0
+        for (i in 0 until count) {
+            val t = i.toDouble() / count
+            // iOS-style tactile pop: tight percussive transient + warm rounded resonant pop
+            val bodyFreq = 460.0 + 360.0 * kotlin.math.sqrt(t)
+            val clickFreq = 1350.0 - 550.0 * t
+            phaseBody += 2.0 * Math.PI * bodyFreq / sampleRate
+            phaseClick += 2.0 * Math.PI * clickFreq / sampleRate
+            val attack = (i / 18.0).coerceAtMost(1.0)
+            val bodyEnv = attack * kotlin.math.exp(-t * 6.5)
+            val clickEnv = attack * kotlin.math.exp(-t * 16.0)
+            val sample = (kotlin.math.sin(phaseBody) * bodyEnv * 0.72) + (kotlin.math.sin(phaseClick) * clickEnv * 0.28)
+            buf[i] = (sample * 17000.0).toInt().coerceIn(-32767, 32767).toShort()
+        }
+        buf
+    }
+
+    private fun playKeycapPopSound() {
+        val ctx = rootView.context
+        if (app.olauncher.data.Prefs(ctx).terminalMuted) return
+        val am = ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+        if (am != null && am.ringerMode != android.media.AudioManager.RINGER_MODE_NORMAL) return
+        val pcm = keycapPopPcm
+        Thread {
+            try {
+                val attrs = android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val fmt = android.media.AudioFormat.Builder()
+                    .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(22050)
+                    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+                val track = android.media.AudioTrack(
+                    attrs,
+                    fmt,
+                    pcm.size * 2,
+                    android.media.AudioTrack.MODE_STATIC,
+                    android.media.AudioManager.AUDIO_SESSION_ID_GENERATE
+                )
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                Thread.sleep(100)
+                track.stop()
+                track.release()
+            } catch (_: Exception) {}
+        }.start()
     }
 }
